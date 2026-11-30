@@ -47,10 +47,9 @@
                 <input
                   type="checkbox"
                   :checked="mainInds.includes(m)"
-                  :disabled="m === 'MA'"
                   @change="toggleMain(m)"
                 />
-                <span>{{ MAIN_IND_LABEL[m] || m }}{{ m === 'MA' ? '（默认）' : '' }}</span>
+                <span>{{ MAIN_IND_LABEL[m] || m }}{{ m === 'MA' ? '（默认勾选）' : '' }}</span>
               </label>
             </div>
           </el-popover>
@@ -164,7 +163,8 @@ function loadIndChoice() {
 }
 
 const saved = loadIndChoice();
-const mainInds = ref(saved.main && saved.main.length ? ['MA', ...saved.main.filter((m) => m !== 'MA')] : ['MA']);
+// saved.main 为 null（无存储）→ 默认勾选 MA；为空数组（用户取消全部主图指标）→ 尊重裸 K 线
+const mainInds = ref(saved.main ? [...saved.main].sort((a, b) => (a === 'MA' ? -1 : b === 'MA' ? 1 : 0)) : ['MA']);
 const subInd = ref(saved.sub || 'MACD');
 
 watch([mainInds, subInd], () => {
@@ -172,7 +172,6 @@ watch([mainInds, subInd], () => {
 });
 
 function toggleMain(m) {
-  if (m === 'MA') return;
   const i = mainInds.value.indexOf(m);
   if (i >= 0) mainInds.value = mainInds.value.filter((x) => x !== m);
   else mainInds.value = [...mainInds.value, m];
