@@ -50,7 +50,7 @@
                   :disabled="m === 'MA'"
                   @change="toggleMain(m)"
                 />
-                <span>{{ m }}{{ m === 'MA' ? '（默认）' : '' }}</span>
+                <span>{{ MAIN_IND_LABEL[m] || m }}{{ m === 'MA' ? '（默认）' : '' }}</span>
               </label>
             </div>
           </el-popover>
@@ -138,7 +138,9 @@ const LIMITS = { m5: 480, m15: 480, m30: 480, m60: 600, m120: 600, day: 800, wee
 
 // ---------------- 指标选择 ----------------
 /** 可叠加在主图（蜡烛）上的指标 */
-const MAIN_IND_LIST = ['MA', 'EMA', 'SMA', 'BBI', 'BOLL', 'SAR', 'AVP'];
+const MAIN_IND_LIST = ['MA', 'EMA', 'SMA', 'BBI', 'BOLL', 'SAR', 'AVP', 'CLINE'];
+/** 指标菜单显示名（未列出的直接用原名） */
+const MAIN_IND_LABEL = { CLINE: '收盘价线' };
 /** 副图（独立窗格）指标；VOL 为常驻窗格不重复提供 */
 const SUB_IND_LIST = [
   'MACD', 'KDJ', 'AO', 'BIAS', 'BRAR', 'CCI', 'CR', 'DMA', 'DMI', 'EMV',

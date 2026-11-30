@@ -9,7 +9,7 @@
 <script setup>
 /**
  * K 线图：基于 klinecharts（v10）实现。
- * 主图蜡烛 + 可多选主图指标（MA/EMA/SMA/BBI/BOLL/SAR/AVP），
+ * 主图蜡烛 + 可多选主图指标（MA/EMA/SMA/BBI/BOLL/SAR/AVP/收盘价线），
  * 成交量独立窗格，副图指标可从全部内置指标中切换。
  * A 股涨停蜡烛高亮为亮黄色（规则见 computeLimitFlags）。
  * 双击蜡烛柱 → 抛出 pick-bar（交易日），由外层打开当日分时。
@@ -158,6 +158,24 @@ registerIndicator({
     ctx.restore();
     return true;
   },
+});
+
+/**
+ * 自定义指标：收盘价线（CLINE）。
+ * 把每根 bar 的收盘价依次连成一条折线，叠加在主图上（series:'price' 共用价格轴）。
+ * 用 figures(type:'line') 交给 klinecharts 自绘，图例/十字光标数值自动带上；
+ * 固定用橙色加粗实线，避免与黄色 MA5 混淆。
+ */
+registerIndicator({
+  name: 'CLINE',
+  shortName: '收盘价',
+  series: 'price',
+  calcParams: [],
+  precision: 2,
+  figures: [{ key: 'close', title: '收盘价: ', type: 'line' }],
+  styles: { lines: [{ color: '#ff9f43', size: 2, style: 'solid' }] },
+  calc: (dataList) => dataList.map((d) => ({ close: d.close })),
+  shouldUpdate: () => true,
 });
 
 // ---------------- 涨停判定 ----------------
