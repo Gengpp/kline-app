@@ -36,6 +36,18 @@
           </button>
         </div>
         <div class="ind">
+          <el-select
+            v-if="fqAvailable"
+            v-model="fq"
+            size="small"
+            style="width: 92px"
+            :teleported="false"
+            title="K线复权方式（仅A股日/周/月线；除权/后复权数据来自东方财富在线缓存）"
+          >
+            <el-option label="前复权" value="1" />
+            <el-option label="除权" value="0" />
+            <el-option label="后复权" value="2" />
+          </el-select>
           <button
             class="pbtn"
             :class="{ on: dimKline }"
@@ -74,6 +86,17 @@
                   @keyup.enter="applyMaParams"
                 />
               </div>
+              <div class="ma-param" title="MA1~MA5 均线颜色（点击色块选择）">
+                <span class="ma-lbl">MA颜色</span>
+                <input
+                  v-for="(c, i) in maColors"
+                  :key="i"
+                  type="color"
+                  class="ma-color"
+                  :value="c"
+                  @input="setMaColor(i, $event.target.value)"
+                />
+              </div>
             </div>
           </el-popover>
           <span class="lbl">副图</span>
@@ -100,6 +123,7 @@
         :avail-dates="availDates"
         :dim-kline="dimKline"
         :ma-params="maParams"
+        :ma-colors="maColors"
         @pick-bar="openIntraday"
       />
 
@@ -145,7 +169,7 @@ import StockList from './components/StockList.vue';
 import KlineChart from './components/KlineChart.vue';
 import IntradayDialog from './components/IntradayDialog.vue';
 import SidePanel from './components/SidePanel.vue';
-import { getIntradayDates, getKline, getQuote, getWatchlist } from './api';
+import { getIntradayDates, getKline, getKlineFq, getQuote, getWatchlist } from './api';
 
 const PERIODS = [
   { key: 'm5', label: '5分' },
@@ -176,11 +200,14 @@ function loadIndChoice() {
   try {
     const v = JSON.parse(localStorage.getItem(IND_KEY));
     if (v && typeof v === 'object') {
+      const hexOk = (s) => /^#[0-9a-fA-F]{6}$/.test(s);
       return {
         main: Array.isArray(v.main) ? v.main.filter((m) => MAIN_IND_LIST.includes(m)) : null,
         sub: typeof v.sub === 'string' && SUB_IND_LIST.includes(v.sub) ? v.sub : null,
         dim: v.dim === true,
         ma: Array.isArray(v.ma) && v.ma.length ? v.ma.filter((n) => Number.isInteger(n) && n >= 1 && n <= 500) : null,
+        maColors: Array.isArray(v.maColors) && v.maColors.length === 5 && v.maColors.every(hexOk) ? [...v.maColors] : null,
+        fq: ['0', '1', '2'].includes(v.fq) ? v.fq : null,
       };
     }
   } catch {
@@ -200,6 +227,22 @@ const MA_DEFAULT = [5, 10, 20, 60];
 const maParams = ref(saved.ma && saved.ma.length ? [...saved.ma] : [...MA_DEFAULT]);
 const maInput = ref(maParams.value.join(','));
 
+/** MA 均线颜色（MA1~MA5）：默认与全局指标线色一致，可在菜单里逐个改 */
+const MA_COLORS_DEFAULT = ['#f0b90b', '#4ea8ff', '#c084fc', '#26a69a', '#e6e8ee'];
+const maColors = ref(saved.maColors || [...MA_COLORS_DEFAULT]);
+function setMaColor(i, color) {
+  const arr = [...maColors.value];
+  arr[i] = color;
+  maColors.value = arr;
+}
+
+/** 复权方式：1 前复权（默认，走本地主库）/ 0 除权 / 2 后复权（走东财在线缓存） */
+const fq = ref(saved.fq || '1');
+/** 仅 A 股的日/周/月线提供复权切换（分钟线与港股/期货/板块无复权概念） */
+const fqAvailable = computed(
+  () => active.value && active.value.kind === 'ashare' && ['day', 'week', 'month'].includes(period.value),
+);
+
 /** 解析 MA 参数输入：中英文逗号/空格分隔的正整数（1~500），非法输入回退原值 */
 function applyMaParams() {
   const arr = [
@@ -218,7 +261,7 @@ function applyMaParams() {
   maInput.value = arr.join(',');
 }
 
-watch([mainInds, subInd, dimKline, maParams], () => {
+watch([mainInds, subInd, dimKline, maParams, maColors, fq], () => {
   localStorage.setItem(
     IND_KEY,
     JSON.stringify({
@@ -226,6 +269,8 @@ watch([mainInds, subInd, dimKline, maParams], () => {
       sub: subInd.value,
       dim: dimKline.value,
       ma: maParams.value,
+      maColors: maColors.value,
+      fq: fq.value,
     }),
   );
 });
@@ -310,9 +355,18 @@ async function loadKline(code, p) {
   const seq = ++reqSeq.value;
   loading.value = true;
   try {
-    const d = await getKline(code, p, LIMITS[p] || 600);
+    // 前复权走本地主库（快、离线可用）；除权/后复权走东财在线接口（后端带缓存）。
+    // 周期/标的不支持复权时（分钟线、非A股）强制回落本地前复权
+    const useFq = fqAvailable.value ? fq.value : '1';
+    const d =
+      useFq === '1'
+        ? await getKline(code, p, LIMITS[p] || 600)
+        : await getKlineFq(code, p, useFq, LIMITS[p] || 600);
     if (seq !== reqSeq.value) return;
     kline.value = d;
+    if (d && d.source && d.source !== 'cache') {
+      ElMessage.success(d.source === 'fresh' ? '复权数据已拉取并缓存' : '在线拉取失败，使用本地缓存');
+    }
   } catch (e) {
     if (seq !== reqSeq.value) return;
     kline.value = null;
@@ -321,6 +375,11 @@ async function loadKline(code, p) {
     if (seq === reqSeq.value) loading.value = false;
   }
 }
+
+/** 复权方式变化 → 重载当前标的K线（仅可用状态下） */
+watch(fq, () => {
+  if (active.value && fqAvailable.value) loadKline(active.value.id, period.value);
+});
 
 function onSelect(it) {
   active.value = it;
@@ -641,6 +700,25 @@ onMounted(async () => {
 
 .ma-in:focus {
   border-color: #4ea8ff;
+}
+
+.ma-color {
+  width: 24px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid #2b3142;
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.ma-color::-webkit-color-swatch-wrapper {
+  padding: 1px;
+}
+
+.ma-color::-webkit-color-swatch {
+  border: none;
+  border-radius: 2px;
 }
 
 .ind-opt {

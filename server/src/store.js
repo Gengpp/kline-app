@@ -368,10 +368,29 @@ function buildIntradayIndex() {
   const idx = new Map();
   intradayStat = { '1m': 0, '5m': 0, keys: 0, ms: 0 };
 
+  // 数据源：优先散文件目录 data/intraday/<1m|5m>/<code>.csv（intraday_fetch.py 的现行输出），
+  // 目录缺失时回退旧聚合大文件 intraday_<p>_all.csv。
   // 单遍构建：先 1m 后 5m，同一「代码+日期」以 1m 为准
-  for (const [period, file] of [['1m', 'intraday_1m_all.csv'], ['5m', 'intraday_5m_all.csv']]) {
-    const fp = path.join(DATA, file);
-    if (!fs.existsSync(fp)) continue;
+  const sources = [];
+  for (const period of ['1m', '5m']) {
+    const dir = path.join(DATA, 'intraday', period);
+    try {
+      const files = fs
+        .readdirSync(dir)
+        .filter((f) => f.endsWith('.csv'))
+        .map((f) => path.join(dir, f));
+      if (files.length) {
+        sources.push(...files.map((f) => ({ period, fp: f })));
+        continue;
+      }
+    } catch {
+      /* 目录不存在 */
+    }
+    const fp = path.join(DATA, `intraday_${period}_all.csv`);
+    if (fs.existsSync(fp)) sources.push({ period, fp });
+  }
+
+  for (const { period, fp } of sources) {
     const lines = fs.readFileSync(fp, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/);
     let n = 0;
     for (let i = 1; i < lines.length; i++) {
@@ -391,7 +410,7 @@ function buildIntradayIndex() {
       node.points.push([c[4], +c[5], +c[6], +c[7], +c[8]]);
       n++;
     }
-    intradayStat[period] = n;
+    intradayStat[period] += n;
   }
   intradayStat.keys = [...idx.values()].reduce((s, m) => s + m.size, 0);
   intradayStat.ms = Date.now() - t0;

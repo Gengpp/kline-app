@@ -74,6 +74,8 @@ const props = defineProps({
   dimKline: { type: Boolean, default: false },
   /** MA 均线周期参数（可自定义，如 [5,20,55,233]） */
   maParams: { type: Array, default: () => [5, 10, 20, 60] },
+  /** MA1~MA5 均线颜色（可在指标菜单配置） */
+  maColors: { type: Array, default: () => ['#f0b90b', '#4ea8ff', '#c084fc', '#26a69a', '#e6e8ee'] },
 });
 const emit = defineEmits(['pick-bar']);
 
@@ -561,12 +563,22 @@ function buildPanes() {
 }
 
 function mainCreate(name) {
-  // MA 用自定义周期参数（默认 5/10/20/60）；其余用内置默认参数
+  // MA 用自定义周期参数 + 自定义颜色（默认 5/10/20/60；颜色 MA1~MA5 各自可配）；
+  // 其余指标用内置默认参数与全局线色
+  const maStyles =
+    name === 'MA'
+      ? {
+          calcParams: [...props.maParams],
+          styles: {
+            lines: props.maColors.slice(0, 5).map((c) => ({ color: c, size: 1, style: 'solid' })),
+          },
+        }
+      : {};
   return {
     name,
     id: name,
     paneId: PANE_MAIN,
-    ...(name === 'MA' ? { calcParams: [...props.maParams] } : {}),
+    ...maStyles,
   };
 }
 
@@ -822,6 +834,10 @@ watch(
 );
 watch(
   () => props.maParams,
+  () => nextTick(rebuildMa),
+);
+watch(
+  () => props.maColors,
   () => nextTick(rebuildMa),
 );
 

@@ -46,6 +46,9 @@ export const getHealth = () => http.get('/api/health');
 export const getWatchlist = () => http.get('/api/watchlist');
 export const getKline = (code, period, limit = 800) =>
   http.get('/api/kline', { params: { code, period, limit } });
+/** 复权K线（仅A股日/周/月）：fqt=0 除权 / 2 后复权；前复权走本地主库不经过此接口 */
+export const getKlineFq = (code, period, fqt, limit = 800) =>
+  http.get('/api/kline_fq', { params: { code, period, fqt, limit }, timeout: 30000 });
 export const getIntraday = (code, date) =>
   http.get('/api/intraday', { params: { code, date } });
 export const getIntradayDates = (code) =>

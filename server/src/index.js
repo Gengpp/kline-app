@@ -12,6 +12,7 @@
  */
 const http = require('http');
 const store = require('./store');
+const fq = require('./fq');
 
 const PORT = +(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -90,6 +91,32 @@ function handle(url, res) {
     const id = (q.get('code') || '').trim();
     if (!store.getIdSet().has(id)) return fail(res, `未知代码 ${id}`, 404);
     return send(res, store.quote(id));
+  }
+
+  if (p === '/api/kline_fq') {
+    // 复权K线（异步接口）：code/period 同 /api/kline，fqt=0 除权 / 2 后复权
+    const id = (q.get('code') || '').trim();
+    const period = (q.get('period') || 'day').trim();
+    const fqt = (q.get('fqt') || '0').trim();
+    if (!store.getIdSet().has(id)) return fail(res, `未知代码 ${id}`, 404);
+    let limit = parseInt(q.get('limit') || DEFAULT_LIMIT[period] || 500, 10);
+    if (!Number.isFinite(limit) || limit < 10) limit = 10;
+    limit = Math.min(limit, MAX_LIMIT);
+
+    fq
+      .klineFq(id, period, fqt)
+      .then(({ bars, source }) => {
+        const sliced = bars.length > limit ? bars.slice(bars.length - limit) : bars;
+        const it = store.getItem(id) || {};
+        return send(res, {
+          code: id, name: it.name || '', period, fqt: Number(fqt), source,
+          total: bars.length, start: sliced[0] ? sliced[0][0] : '',
+          end: sliced.length ? sliced[sliced.length - 1][0] : '',
+          bars: sliced,
+        });
+      })
+      .catch((e) => fail(res, e.message || '复权数据获取失败', 502));
+    return;
   }
 
   if (p === '/api/intraday/dates') {
