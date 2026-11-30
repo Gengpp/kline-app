@@ -22,7 +22,7 @@
           {{ k.label }}
         </button>
       </div>
-      <div class="hint">右键可置顶/置尾，拖动可排序</div>
+      <div class="hint">右键置顶/置尾，拖动排序，↑/↓ 切换个股</div>
     </div>
 
     <div class="side-body" @dragover.prevent @drop.prevent>
@@ -30,6 +30,7 @@
         v-for="(it, vi) in list"
         :key="it.id"
         class="row"
+        :data-id="it.id"
         :class="{
           active: it.id === activeId,
           empty: !it.periods.length,
@@ -89,7 +90,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Search } from '@element-plus/icons-vue';
 import { pinyin } from 'pinyin-pro';
 
@@ -329,6 +330,38 @@ function cls(it) {
   if (!it.change && !it.changePct) return 'flat';
   return it.changePct > 0 ? 'up' : it.changePct < 0 ? 'down' : 'flat';
 }
+
+// ---------------- 键盘切换：点选个股后 ↑/↓ 切上/下一只 ----------------
+/**
+ * 在**当前可见列表**（受搜索/分类过滤与用户排序影响）中切换，
+ * 跳过无 K 线数据的标的；焦点在输入框或弹窗打开时不响应。
+ */
+function onKeydown(e) {
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+  const t = e.target;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+  if (document.querySelector('.el-dialog')) return; // 分时弹窗打开时不切换
+  if (!props.activeId || !list.value.length) return;
+  const visible = list.value;
+  const idx = visible.findIndex((x) => x.id === props.activeId);
+  if (idx < 0) return;
+  const dir = e.key === 'ArrowDown' ? 1 : -1;
+  let next = idx + dir;
+  // 跳过无 K 线数据的标的
+  while (next >= 0 && next < visible.length && !visible[next].periods.length) next += dir;
+  if (next < 0 || next >= visible.length) return;
+  e.preventDefault();
+  emit('select', visible[next]);
+  // 让新选中的行滚入视野（等 DOM 更新后取元素）
+  const targetId = visible[next].id;
+  requestAnimationFrame(() => {
+    const row = document.querySelector(`.side-body .row[data-id="${CSS.escape(targetId)}"]`);
+    if (row) row.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+onMounted(() => window.addEventListener('keydown', onKeydown));
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 
 function fmt(v, it) {
   if (v == null || !Number.isFinite(v)) return '-';
