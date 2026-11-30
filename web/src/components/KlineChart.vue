@@ -12,6 +12,8 @@
  * 主图蜡烛 + 可多选主图指标（MA/EMA/SMA/BBI/BOLL/SAR/AVP/收盘价线），
  * 成交量独立窗格，副图指标可从全部内置指标中切换。
  * A 股涨停蜡烛高亮为亮黄色（规则见 computeLimitFlags）。
+ * 「弱化K线」模式：蜡烛柱体/影线/涨停黄柱降到刚好隐约可见的透明度，
+ * 让均线等叠加指标成为视觉主体（dimKline prop 控制）。
  * 双击蜡烛柱 → 抛出 pick-bar（交易日），由外层打开当日分时。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -28,6 +30,8 @@ const props = defineProps({
   stockName: { type: String, default: '' },
   loading: { type: Boolean, default: false },
   availDates: { type: Array, default: () => [] },
+  /** 弱化K线：蜡烛降到刚好隐约可见，突出均线等叠加指标 */
+  dimKline: { type: Boolean, default: false },
 });
 const emit = defineEmits(['pick-bar']);
 
@@ -35,6 +39,11 @@ const UP = '#ef4444';
 const DOWN = '#22c55e';
 const MUTED = '#787b86';
 const GRID = 'rgba(58,65,85,0.45)';
+
+/** 弱化模式色：深色背景上约 15% 透明度——刚好隐约可见，均线立刻成为视觉主体 */
+const UP_DIM = 'rgba(239,68,68,0.15)';
+const DOWN_DIM = 'rgba(34,197,94,0.15)';
+const MUTED_DIM = 'rgba(120,123,134,0.12)';
 
 const el = ref(null);
 let chart = null;
@@ -135,8 +144,9 @@ registerIndicator({
     const correction = gapBar % 2 === 0 ? 1 : 0;
 
     ctx.save();
-    ctx.strokeStyle = LIMIT_COLOR;
-    ctx.fillStyle = LIMIT_COLOR;
+    const limitCol = props.dimKline ? 'rgba(255,225,0,0.16)' : LIMIT_COLOR;
+    ctx.strokeStyle = limitCol;
+    ctx.fillStyle = limitCol;
     ctx.lineWidth = 1;
 
     for (let i = from; i <= to; i++) {
@@ -215,6 +225,43 @@ function applyLimitFlags() {
     chart.overrideIndicator({ id: LIMIT_ID, extendData: { rev: Date.now() } });
   } catch {
     /* 版本差异时忽略 */
+  }
+}
+
+/**
+ * 应用/取消「弱化K线」：动态切换蜡烛柱体、影线与高低点标注的颜色。
+ * setStyles 是深合并，只传 candle 段不会影响其他配置；
+ * 涨停黄柱是自绘指标，需 overrideIndicator 触发一次重绘。
+ */
+function applyDim() {
+  if (!chart) return;
+  const [up, down, muted] = props.dimKline ? [UP_DIM, DOWN_DIM, MUTED_DIM] : [UP, DOWN, MUTED];
+  chart.setStyles({
+    candle: {
+      bar: {
+        upColor: up,
+        downColor: down,
+        noChangeColor: muted,
+        upBorderColor: up,
+        downBorderColor: down,
+        noChangeBorderColor: muted,
+        upWickColor: up,
+        downWickColor: down,
+        noChangeWickColor: muted,
+      },
+      priceMark: {
+        high: { show: true, color: props.dimKline ? MUTED_DIM : MUTED },
+        low: { show: true, color: props.dimKline ? MUTED_DIM : MUTED },
+        last: props.dimKline
+          ? { show: true, upColor: UP_DIM, downColor: DOWN_DIM, noChangeColor: MUTED_DIM }
+          : { show: true, upColor: UP, downColor: DOWN, noChangeColor: MUTED },
+      },
+    },
+  });
+  try {
+    chart.overrideIndicator({ id: LIMIT_ID, extendData: { rev: Date.now() } });
+  } catch {
+    /* 忽略 */
   }
 }
 
@@ -578,6 +625,8 @@ onMounted(() => {
   ro.observe(el.value);
 
   load();
+  // 初始即为弱化模式时（localStorage 恢复），覆盖默认蜡烛色
+  if (props.dimKline) applyDim();
 });
 
 onBeforeUnmount(() => {
@@ -618,6 +667,10 @@ watch(
 watch(
   () => props.availDates,
   () => nextTick(applyMarks),
+);
+watch(
+  () => props.dimKline,
+  () => nextTick(applyDim),
 );
 watch(
   () => [props.stockCode, props.stockKind, props.stockName],

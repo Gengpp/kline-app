@@ -36,6 +36,14 @@
           </button>
         </div>
         <div class="ind">
+          <button
+            class="pbtn"
+            :class="{ on: dimKline }"
+            title="弱化K线蜡烛到刚好隐约可见，突出均线等叠加指标"
+            @click="dimKline = !dimKline"
+          >
+            弱化K线
+          </button>
           <el-popover placement="bottom-start" :width="150" trigger="click">
             <template #reference>
               <button class="pbtn" :class="{ on: mainInds.length > 0 }">
@@ -75,6 +83,7 @@
         :stock-name="active ? active.name : ''"
         :loading="loading"
         :avail-dates="availDates"
+        :dim-kline="dimKline"
         @pick-bar="openIntraday"
       />
 
@@ -154,6 +163,7 @@ function loadIndChoice() {
       return {
         main: Array.isArray(v.main) ? v.main.filter((m) => MAIN_IND_LIST.includes(m)) : null,
         sub: typeof v.sub === 'string' && SUB_IND_LIST.includes(v.sub) ? v.sub : null,
+        dim: v.dim === true,
       };
     }
   } catch {
@@ -166,9 +176,13 @@ const saved = loadIndChoice();
 // saved.main 为 null（无存储）→ 默认勾选 MA；为空数组（用户取消全部主图指标）→ 尊重裸 K 线
 const mainInds = ref(saved.main ? [...saved.main].sort((a, b) => (a === 'MA' ? -1 : b === 'MA' ? 1 : 0)) : ['MA']);
 const subInd = ref(saved.sub || 'MACD');
+const dimKline = ref(!!saved.dim);
 
-watch([mainInds, subInd], () => {
-  localStorage.setItem(IND_KEY, JSON.stringify({ main: mainInds.value, sub: subInd.value }));
+watch([mainInds, subInd, dimKline], () => {
+  localStorage.setItem(
+    IND_KEY,
+    JSON.stringify({ main: mainInds.value, sub: subInd.value, dim: dimKline.value }),
+  );
 });
 
 function toggleMain(m) {
