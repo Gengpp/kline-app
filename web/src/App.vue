@@ -1,0 +1,538 @@
+<template>
+  <div class="layout">
+    <StockList :items="items" :active-id="active ? active.id : ''" @select="onSelect" />
+
+    <main class="main">
+      <header class="topbar">
+        <div v-if="active" class="ident">
+          <span class="nm">{{ active.name }}</span>
+          <span class="cd num">{{ active.id }}</span>
+          <span class="tag">{{ active.kindLabel }}</span>
+        </div>
+        <div v-if="active" class="quote">
+          <span class="px num" :class="qcls">{{ fmtPrice(quote.price) }}</span>
+          <span class="chg num" :class="qcls">{{ signed(quote.change) }}</span>
+          <span class="chg num" :class="qcls">{{ signedPct(quote.pct) }}</span>
+        </div>
+        <div class="spacer" />
+        <div class="meta">
+          <span class="bench">基准交易日 {{ benchDate }}</span>
+          <span class="sep">·</span>
+          <span>范围 {{ rangeText }}</span>
+        </div>
+      </header>
+
+      <div class="controls">
+        <div class="periods">
+          <button
+            v-for="p in PERIODS"
+            :key="p.key"
+            class="pbtn"
+            :class="{ on: period === p.key }"
+            :disabled="!can(p.key)"
+            @click="changePeriod(p.key)"
+          >
+            {{ p.label }}
+          </button>
+        </div>
+        <div class="ind">
+          <el-popover placement="bottom-start" :width="150" trigger="click">
+            <template #reference>
+              <button class="pbtn" :class="{ on: mainInds.length > 0 }">
+                主图指标({{ mainInds.length }})
+              </button>
+            </template>
+            <div class="ind-menu">
+              <label v-for="m in MAIN_IND_LIST" :key="m" class="ind-opt">
+                <input
+                  type="checkbox"
+                  :checked="mainInds.includes(m)"
+                  :disabled="m === 'MA'"
+                  @change="toggleMain(m)"
+                />
+                <span>{{ m }}{{ m === 'MA' ? '（默认）' : '' }}</span>
+              </label>
+            </div>
+          </el-popover>
+          <span class="lbl">副图</span>
+          <el-select
+            v-model="subInd"
+            size="small"
+            style="width: 92px"
+            :teleported="false"
+            filterable
+          >
+            <el-option v-for="s in SUB_IND_LIST" :key="s" :label="s" :value="s" />
+          </el-select>
+        </div>
+      </div>
+
+      <KlineChart
+        :data="kline"
+        :main-inds="mainInds"
+        :sub-ind="subInd"
+        :stock-code="active ? active.id : ''"
+        :stock-kind="active ? active.kind : ''"
+        :stock-name="active ? active.name : ''"
+        :loading="loading"
+        :avail-dates="availDates"
+        @pick-bar="openIntraday"
+      />
+
+      <footer class="statusbar">
+        <span v-if="active && !active.periods.length" class="warn">
+          该标的无本地 K 线数据（详见 docs/K线多周期缓存说明.md）
+        </span>
+        <span v-else>
+          {{ kline ? `共 ${kline.total} 根 · ${periodLabel}` : '—' }}
+        </span>
+        <span class="spacer" />
+        <span class="lg"><i class="legend-dot" />浅蓝虚框 = 有本地分时，双击看当日分时</span>
+        <span class="lg"><i class="legend-bar" />亮黄 = 涨停（仅日K）</span>
+      </footer>
+    </main>
+
+    <SidePanel
+      :code="active ? active.id : ''"
+      :name="active ? active.name : ''"
+      :quote="quoteInfo"
+      :loading="quoteLoading"
+      @refresh="loadQuote"
+      @open-intraday="openIntraday"
+    >
+      <!-- 后续新增的功能卡片可以放这里，无需改动 SidePanel 组件 -->
+      <template #extra />
+    </SidePanel>
+
+    <IntradayDialog
+      v-model="dlgOpen"
+      :code="active ? active.id : ''"
+      :name="active ? active.name : ''"
+      :date="dlgDate"
+      :avail-dates="availDates"
+    />
+  </div>
+</template>
+
+<script setup>
+import { computed, onMounted, ref, watch } from 'vue';
+import { ElMessage } from 'element-plus';
+import StockList from './components/StockList.vue';
+import KlineChart from './components/KlineChart.vue';
+import IntradayDialog from './components/IntradayDialog.vue';
+import SidePanel from './components/SidePanel.vue';
+import { getIntradayDates, getKline, getQuote, getWatchlist } from './api';
+
+const PERIODS = [
+  { key: 'm5', label: '5分' },
+  { key: 'm15', label: '15分' },
+  { key: 'm30', label: '30分' },
+  { key: 'm60', label: '60分' },
+  { key: 'm120', label: '120分' },
+  { key: 'day', label: '日K' },
+  { key: 'week', label: '周K' },
+  { key: 'month', label: '月K' },
+];
+
+const LIMITS = { m5: 480, m15: 480, m30: 480, m60: 600, m120: 600, day: 800, week: 400, month: 200 };
+
+// ---------------- 指标选择 ----------------
+/** 可叠加在主图（蜡烛）上的指标 */
+const MAIN_IND_LIST = ['MA', 'EMA', 'SMA', 'BBI', 'BOLL', 'SAR', 'AVP'];
+/** 副图（独立窗格）指标；VOL 为常驻窗格不重复提供 */
+const SUB_IND_LIST = [
+  'MACD', 'KDJ', 'AO', 'BIAS', 'BRAR', 'CCI', 'CR', 'DMA', 'DMI', 'EMV',
+  'MTM', 'OBV', 'PVT', 'PSY', 'ROC', 'RSI', 'TRIX', 'VR', 'WR',
+];
+const IND_KEY = 'kl-app-indicator-choice';
+
+function loadIndChoice() {
+  try {
+    const v = JSON.parse(localStorage.getItem(IND_KEY));
+    if (v && typeof v === 'object') {
+      return {
+        main: Array.isArray(v.main) ? v.main.filter((m) => MAIN_IND_LIST.includes(m)) : null,
+        sub: typeof v.sub === 'string' && SUB_IND_LIST.includes(v.sub) ? v.sub : null,
+      };
+    }
+  } catch {
+    /* 忽略 */
+  }
+  return {};
+}
+
+const saved = loadIndChoice();
+const mainInds = ref(saved.main && saved.main.length ? ['MA', ...saved.main.filter((m) => m !== 'MA')] : ['MA']);
+const subInd = ref(saved.sub || 'MACD');
+
+watch([mainInds, subInd], () => {
+  localStorage.setItem(IND_KEY, JSON.stringify({ main: mainInds.value, sub: subInd.value }));
+});
+
+function toggleMain(m) {
+  if (m === 'MA') return;
+  const i = mainInds.value.indexOf(m);
+  if (i >= 0) mainInds.value = mainInds.value.filter((x) => x !== m);
+  else mainInds.value = [...mainInds.value, m];
+}
+
+const items = ref([]);
+const active = ref(null);
+const period = ref('day');
+const kline = ref(null);
+const loading = ref(false);
+const benchDate = ref('');
+const dlgOpen = ref(false);
+const dlgDate = ref('');
+const availDates = ref([]);
+const reqSeq = ref(0);
+const quoteInfo = ref(null);
+const quoteLoading = ref(false);
+const quoteSeq = ref(0);
+
+const quote = computed(() => {
+  if (!active.value) return { price: null, change: null, pct: null };
+  const it = active.value;
+  if (kline.value && kline.value.bars.length >= 2) {
+    const b = kline.value.bars;
+    const last = b[b.length - 1];
+    const prev = b[b.length - 2];
+    const chg = last[2] - prev[2];
+    return { price: last[2], change: +chg.toFixed(3), pct: prev[2] ? +((chg / prev[2]) * 100).toFixed(2) : 0 };
+  }
+  return { price: it.price, change: it.change, pct: it.changePct };
+});
+
+const qcls = computed(() => {
+  const p = quote.value.pct;
+  if (p == null || p === 0) return 'flat';
+  return p > 0 ? 'up' : 'down';
+});
+
+const periodLabel = computed(() => (PERIODS.find((p) => p.key === period.value) || {}).label || '');
+
+const rangeText = computed(() => {
+  if (!kline.value || !kline.value.bars.length) return '—';
+  const b = kline.value.bars;
+  return `${b[0][0]} ~ ${b[b.length - 1][0]}`;
+});
+
+function can(p) {
+  return !!(active.value && active.value.periods.includes(p));
+}
+
+function fmtPrice(v) {
+  if (v == null || !Number.isFinite(v)) return '-';
+  return Math.abs(v) < 5 ? v.toFixed(3) : v.toFixed(2);
+}
+
+/** 涨跌额：保留三位小数（低价标的需要），涨跌幅固定两位 */
+function signed(v) {
+  if (v == null || !Number.isFinite(v)) return '-';
+  return (v > 0 ? '+' : '') + (Math.abs(v) < 5 ? v.toFixed(3) : v.toFixed(2));
+}
+
+/** 涨跌幅：固定两位小数并带 % */
+function signedPct(v) {
+  if (v == null || !Number.isFinite(v)) return '-';
+  return `${v > 0 ? '+' : ''}${v.toFixed(2)}%`;
+}
+
+async function loadKline(code, p) {
+  const seq = ++reqSeq.value;
+  loading.value = true;
+  try {
+    const d = await getKline(code, p, LIMITS[p] || 600);
+    if (seq !== reqSeq.value) return;
+    kline.value = d;
+  } catch (e) {
+    if (seq !== reqSeq.value) return;
+    kline.value = null;
+    ElMessage.warning(e.message || 'K 线加载失败');
+  } finally {
+    if (seq === reqSeq.value) loading.value = false;
+  }
+}
+
+function onSelect(it) {
+  active.value = it;
+  quoteInfo.value = null;
+  availDates.value = [];
+  loadQuote();
+  getIntradayDates(it.id)
+    .then((r) => { if (active.value && active.value.id === it.id) availDates.value = r.dates || []; })
+    .catch(() => { availDates.value = []; });
+  if (!it.periods.length) {
+    kline.value = null;
+    return;
+  }
+  const next = it.periods.includes(period.value) ? period.value : (it.periods.includes('day') ? 'day' : it.periods[0]);
+  period.value = next;
+  loadKline(it.id, next);
+}
+
+function changePeriod(p) {
+  if (!can(p) || !active.value) return;
+  period.value = p;
+  loadKline(active.value.id, p);
+}
+
+function openIntraday(t) {
+  const d = String(t).slice(0, 10);
+  // 本地只缓存最近若干交易日的分时，先拦住无数据的日期，避免无谓请求 + 控制台 404
+  if (!availDates.value.length) {
+    ElMessage.info('该标的暂无本地分时数据');
+    return;
+  }
+  const has = availDates.value.some((x) => String(x).slice(0, 10) === d);
+  if (!has) {
+    ElMessage.info(`${d} 无本地分时（仅保留最近交易日）`);
+    return;
+  }
+  dlgDate.value = d;
+  dlgOpen.value = true;
+}
+
+/** 右侧侧边栏的个股快照，切换标的时重新拉取 */
+async function loadQuote() {
+  const code = active.value && active.value.id;
+  if (!code) {
+    quoteInfo.value = null;
+    return;
+  }
+  const seq = ++quoteSeq.value;
+  quoteLoading.value = true;
+  try {
+    const d = await getQuote(code);
+    if (seq !== quoteSeq.value) return;
+    quoteInfo.value = d;
+  } catch (e) {
+    if (seq !== quoteSeq.value) return;
+    quoteInfo.value = null;
+    ElMessage.warning('个股信息加载失败：' + (e.message || ''));
+  } finally {
+    if (seq === quoteSeq.value) quoteLoading.value = false;
+  }
+}
+
+onMounted(async () => {
+  try {
+    const r = await getWatchlist();
+    items.value = r.items;
+    benchDate.value = r.benchDate;
+    const first = items.value.find((i) => i.periods.length) || items.value[0];
+    if (first) onSelect(first);
+  } catch (e) {
+    ElMessage.error('无法连接数据服务：' + (e.message || '') + '（请确认后端已启动）');
+  }
+});
+</script>
+
+<style scoped>
+.layout {
+  display: flex;
+  height: 100%;
+  overflow: hidden;
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.topbar {
+  height: 58px;
+  flex: 0 0 58px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.ident {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.nm {
+  font-size: 16px;
+  font-weight: 600;
+  color: #e6e8ee;
+  white-space: nowrap;
+}
+
+.cd {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tag {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: #232936;
+  color: #8b90a0;
+}
+
+.quote {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.px {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.chg {
+  font-size: 13px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.meta {
+  font-size: 11px;
+  color: var(--muted);
+  display: flex;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.sep {
+  color: #333a4b;
+}
+
+.controls {
+  height: 44px;
+  flex: 0 0 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-2);
+}
+
+.periods,
+.ind {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lbl {
+  font-size: 11px;
+  color: var(--muted);
+  margin-right: 2px;
+}
+
+.pbtn {
+  padding: 4px 11px;
+  font-size: 12px;
+  color: #9aa0b0;
+  background: #1b2130;
+  border: 1px solid #262d3d;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+
+.pbtn:hover:not(:disabled) {
+  color: #d6dae3;
+  border-color: #37405a;
+}
+
+.pbtn.on {
+  color: #fff;
+  background: #2563eb;
+  border-color: #3b82f6;
+}
+
+.pbtn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.statusbar {
+  height: 26px;
+  flex: 0 0 26px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  font-size: 11px;
+  color: #5b6273;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.warn {
+  color: #d97706;
+}
+
+.legend-dot {
+  display: inline-block;
+  width: 10px;
+  height: 8px;
+  border: 1px dashed rgba(96, 165, 250, 0.8);
+  background: rgba(59, 130, 246, 0.18);
+  border-radius: 1px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.legend-bar {
+  display: inline-block;
+  width: 8px;
+  height: 9px;
+  border-radius: 1px;
+  background: #ffe100;
+  border: 1px solid #f5c400;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.lg {
+  display: inline-flex;
+  align-items: center;
+}
+</style>
+
+<style>
+/* 主图指标弹层（挂在 body 下，需全局样式） */
+.ind-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ind-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #c9cedb;
+  padding: 4px 2px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.ind-opt:hover {
+  color: #fff;
+}
+
+.ind-opt input {
+  accent-color: #2563eb;
+  margin: 0;
+}
+</style>

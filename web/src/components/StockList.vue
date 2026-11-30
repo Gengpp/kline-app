@@ -1,0 +1,588 @@
+<template>
+  <aside class="sidebar">
+    <div class="side-head">
+      <div class="title">
+        自选股 <span class="count">{{ items.length }}</span>
+      </div>
+      <el-input
+        v-model="keyword"
+        placeholder="搜索：名称 / 代码 / 拼音首字母"
+        size="small"
+        clearable
+        :prefix-icon="Search"
+      />
+      <div class="chips">
+        <button
+          v-for="k in kinds"
+          :key="k.key"
+          class="chip"
+          :class="{ on: kind === k.key }"
+          @click="kind = k.key"
+        >
+          {{ k.label }}
+        </button>
+      </div>
+      <div class="hint">右键可置顶/置尾，拖动可排序</div>
+    </div>
+
+    <div class="side-body" @dragover.prevent @drop.prevent>
+      <div
+        v-for="(it, vi) in list"
+        :key="it.id"
+        class="row"
+        :class="{
+          active: it.id === activeId,
+          empty: !it.periods.length,
+          dragging: it.id === dragId,
+          'drop-above': dropTarget === it.id && dropPos === 'before',
+          'drop-below': dropTarget === it.id && dropPos === 'after',
+        }"
+        :draggable="canDrag"
+        @click="emit('select', it)"
+        @contextmenu.prevent="openMenu($event, it)"
+        @dragstart="onDragStart($event, it)"
+        @dragover.prevent="onDragOver($event, it)"
+        @dragend="onDragEnd"
+        @drop.stop.prevent="onDrop"
+      >
+        <div class="col-l">
+          <div class="name" :title="it.name">
+            <span v-if="pinnedTop.includes(it.id)" class="pin">顶</span>
+            <span v-else-if="pinnedBottom.includes(it.id)" class="pin tail">尾</span>
+            {{ it.name }}
+          </div>
+          <div class="code num">
+            {{ it.thsCode || it.id }}
+            <span class="tag">{{ it.kindLabel }}</span>
+          </div>
+        </div>
+        <div class="col-r">
+          <div class="price num" :class="cls(it)">
+            {{ fmt(it.price, it) }}
+          </div>
+          <div class="pct num" :class="cls(it)">{{ signed(it.changePct) }}%</div>
+        </div>
+      </div>
+      <div v-if="!list.length" class="none">没有匹配的标的</div>
+    </div>
+
+    <!-- 右键菜单 -->
+    <teleport to="body">
+      <div
+        v-if="menu.show"
+        class="ctx-menu"
+        :style="{ left: menu.x + 'px', top: menu.y + 'px' }"
+      >
+        <button class="ctx-item" @click="pinTo('top')">
+          <span class="ctx-ic">▲</span>置顶
+        </button>
+        <button class="ctx-item" @click="pinTo('bottom')">
+          <span class="ctx-ic">▼</span>置尾
+        </button>
+        <button v-if="orderHas(menu.id)" class="ctx-item danger" @click="removeOrder(menu.id)">
+          <span class="ctx-ic">✕</span>恢复默认位置
+        </button>
+      </div>
+      <div v-if="menu.show" class="ctx-mask" @click="closeMenu" @contextmenu.prevent="closeMenu" />
+    </teleport>
+  </aside>
+</template>
+
+<script setup>
+import { computed, reactive, ref, watch } from 'vue';
+import { Search } from '@element-plus/icons-vue';
+import { pinyin } from 'pinyin-pro';
+
+const props = defineProps({
+  items: { type: Array, default: () => [] },
+  activeId: { type: String, default: '' },
+});
+const emit = defineEmits(['select']);
+
+const keyword = ref('');
+const kind = ref('all');
+
+const kinds = [
+  { key: 'all', label: '全部' },
+  { key: 'ashare', label: 'A股' },
+  { key: 'hk', label: '港股' },
+  { key: 'futglb', label: '期货' },
+  { key: 'bk', label: '板块' },
+  { key: 'na', label: '指数' },
+];
+
+const ORDER_KEY = 'kl-app-watchlist-order';
+/** 用户手动排过的 id 序列 + 显式置顶/置尾名单（localStorage 持久化） */
+const order = ref([]);
+const pinnedTop = ref([]);
+const pinnedBottom = ref([]);
+
+(function restoreState() {
+  try {
+    const v = JSON.parse(localStorage.getItem(ORDER_KEY));
+    if (v && typeof v === 'object') {
+      order.value = Array.isArray(v.order) ? v.order.filter((x) => typeof x === 'string') : [];
+      pinnedTop.value = Array.isArray(v.top) ? v.top.filter((x) => typeof x === 'string') : [];
+      pinnedBottom.value = Array.isArray(v.bottom) ? v.bottom.filter((x) => typeof x === 'string') : [];
+    }
+  } catch {
+    /* 损坏则从零开始 */
+  }
+})();
+
+function saveOrder() {
+  localStorage.setItem(
+    ORDER_KEY,
+    JSON.stringify({ order: order.value, top: pinnedTop.value, bottom: pinnedBottom.value }),
+  );
+}
+
+/** items 变化时合并：新 id 追加到尾部，已消失的 id 移除 */
+watch(
+  () => props.items.map((i) => i.id).join(','),
+  () => {
+    const ids = props.items.map((i) => i.id);
+    // 列表未加载（空数组）时绝不能合并，否则会把已存的排序清空
+    if (!ids.length) return;
+    const set = new Set(ids);
+    const kept = order.value.filter((id) => set.has(id));
+    order.value = [...kept, ...ids.filter((id) => !kept.includes(id))];
+    saveOrder();
+  },
+  { immediate: true },
+);
+
+// ---------------- 拼音索引（懒构建 + 缓存） ----------------
+const pyCache = new Map();
+
+function pyOf(name) {
+  if (!pyCache.has(name)) {
+    let ini = '';
+    let full = '';
+    try {
+      ini = pinyin(name, { pattern: 'first', toneType: 'none', type: 'array' }).join('');
+      full = pinyin(name, { pattern: 'pinyin', toneType: 'none', type: 'array' }).join('');
+    } catch {
+      /* 非中文名兜底为空 */
+    }
+    pyCache.set(name, { ini: ini.toLowerCase(), full: full.toLowerCase() });
+  }
+  return pyCache.get(name);
+}
+
+const filtered = computed(() => {
+  const kw = keyword.value.trim().toLowerCase();
+  return props.items.filter((it) => {
+    if (kind.value === 'futglb' && !['fut', 'glb'].includes(it.kind)) return false;
+    if (kind.value !== 'all' && kind.value !== 'futglb' && it.kind !== kind.value) return false;
+    if (!kw) return true;
+    const py = pyOf(it.name);
+    return (
+      it.name.toLowerCase().includes(kw) ||
+      it.id.toLowerCase().includes(kw) ||
+      (it.thsCode || '').toLowerCase().includes(kw) ||
+      py.ini.startsWith(kw) ||
+      py.full.includes(kw)
+    );
+  });
+});
+
+/** 按用户排序输出；未排过的保持原顺序（稳定） */
+const list = computed(() => {
+  const items = filtered.value;
+  if (isFiltering.value) return items;
+  const pos = new Map(order.value.map((id, i) => [id, i]));
+  return [...items].sort((a, b) => {
+    const ia = pos.has(a.id) ? pos.get(a.id) : items.length;
+    const ib = pos.has(b.id) ? pos.get(b.id) : items.length;
+    if (ia !== ib) return ia - ib;
+    return items.indexOf(a) - items.indexOf(b);
+  });
+});
+
+const isFiltering = computed(() => keyword.value.trim() !== '' || kind.value !== 'all');
+const canDrag = computed(() => !isFiltering.value);
+
+// ---------------- 拖拽排序 ----------------
+const dragId = ref('');
+const dropTarget = ref('');
+const dropPos = ref('');
+
+function onDragStart(e, it) {
+  dragId.value = it.id;
+  e.dataTransfer.effectAllowed = 'move';
+  try {
+    e.dataTransfer.setData('text/plain', it.id);
+  } catch {
+    /* Safari 兜底 */
+  }
+}
+
+function onDragOver(e, it) {
+  if (!dragId.value || it.id === dragId.value) return;
+  const rect = e.currentTarget.getBoundingClientRect();
+  dropTarget.value = it.id;
+  dropPos.value = e.clientY - rect.top < rect.height / 2 ? 'before' : 'after';
+  moveInOrder(dragId.value, it.id, dropPos.value);
+}
+
+function onDrop() {
+  clearDrag();
+}
+
+function onDragEnd() {
+  clearDrag();
+}
+
+function clearDrag() {
+  dragId.value = '';
+  dropTarget.value = '';
+  dropPos.value = '';
+}
+
+/** 把 dragId 移动到 targetId 前/后（只改 order，list 是计算属性） */
+function moveInOrder(dragIdV, targetId, pos) {
+  const ids = list.value.map((i) => i.id); // 以当前可见顺序为基准
+  const from = ids.indexOf(dragIdV);
+  const to = ids.indexOf(targetId);
+  if (from < 0 || to < 0 || from === to) return;
+  ids.splice(from, 1);
+  const idx = ids.indexOf(targetId);
+  ids.splice(pos === 'before' ? idx : idx + 1, 0, dragIdV);
+  order.value = mergeOrder(ids);
+  normalizePins();
+  saveOrder();
+}
+
+/** 把一次完整可见顺序写回 order：保留未出现的旧 id 追加在尾部 */
+function mergeOrder(visibleIds) {
+  const rest = order.value.filter((id) => !visibleIds.includes(id));
+  return [...visibleIds, ...rest];
+}
+
+/**
+ * 拖拽后校正置顶/置尾标记：只有仍处在首段 / 尾段的标的才保留徽标，
+ * 避免出现「标着顶却排在第二」的误导。
+ */
+function normalizePins() {
+  const nTop = pinnedTop.value.length;
+  const nBottom = pinnedBottom.value.length;
+  const len = order.value.length;
+  pinnedTop.value = pinnedTop.value.filter((id) => {
+    const i = order.value.indexOf(id);
+    return i >= 0 && i < nTop;
+  });
+  pinnedBottom.value = pinnedBottom.value.filter((id) => {
+    const i = order.value.indexOf(id);
+    return i >= 0 && i >= len - nBottom;
+  });
+}
+
+function pinIndex(id) {
+  if (pinnedTop.value.includes(id)) return 'top';
+  if (pinnedBottom.value.includes(id)) return 'bottom';
+  return null;
+}
+
+function orderHas(id) {
+  return order.value.includes(id);
+}
+
+// ---------------- 右键菜单 ----------------
+const menu = reactive({ show: false, x: 0, y: 0, id: '' });
+
+function openMenu(e, it) {
+  const M = 6;
+  menu.x = Math.min(e.clientX, window.innerWidth - 150);
+  menu.y = Math.min(e.clientY, window.innerHeight - 130 - M);
+  menu.id = it.id;
+  menu.show = true;
+}
+
+function closeMenu() {
+  menu.show = false;
+}
+
+function pinTo(where) {
+  const id = menu.id;
+  closeMenu();
+  if (!id) return;
+  const rest = order.value.filter((x) => x !== id);
+  order.value = where === 'top' ? [id, ...rest] : [...rest, id];
+  pinnedTop.value = where === 'top' ? [...pinnedTop.value.filter((x) => x !== id), id]
+    : pinnedTop.value.filter((x) => x !== id);
+  pinnedBottom.value = where === 'bottom' ? [...pinnedBottom.value.filter((x) => x !== id), id]
+    : pinnedBottom.value.filter((x) => x !== id);
+  saveOrder();
+}
+
+function removeOrder(id) {
+  closeMenu();
+  order.value = order.value.filter((x) => x !== id);
+  pinnedTop.value = pinnedTop.value.filter((x) => x !== id);
+  pinnedBottom.value = pinnedBottom.value.filter((x) => x !== id);
+  saveOrder();
+}
+
+// ---------------- 展示辅助 ----------------
+function cls(it) {
+  if (!it.change && !it.changePct) return 'flat';
+  return it.changePct > 0 ? 'up' : it.changePct < 0 ? 'down' : 'flat';
+}
+
+function fmt(v, it) {
+  if (v == null || !Number.isFinite(v)) return '-';
+  return Math.abs(v) < 5 ? v.toFixed(3) : v.toFixed(2);
+}
+
+/** 涨跌幅：0 值也要显示 0.00%，不能被当成空值 */
+function signed(v) {
+  if (v == null || !Number.isFinite(v)) return '-';
+  return (v > 0 ? '+' : '') + v.toFixed(2);
+}
+</script>
+
+<style scoped>
+.sidebar {
+  width: 272px;
+  flex: 0 0 272px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+}
+
+.side-head {
+  padding: 10px 10px 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #e6e8ee;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.count {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.chips {
+  display: flex;
+  gap: 4px;
+  margin-top: 7px;
+}
+
+.chip {
+  flex: 1;
+  padding: 3px 0;
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--panel-2);
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.chip:hover {
+  color: #c8ccd6;
+}
+
+.chip.on {
+  color: #fff;
+  background: #2a3550;
+  border-color: #3b4d78;
+}
+
+.hint {
+  margin-top: 6px;
+  font-size: 10px;
+  color: #5b6273;
+  text-align: center;
+}
+
+.side-body {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  cursor: pointer;
+  border-left: 2px solid transparent;
+  border-top: 1px solid transparent;
+  border-bottom: 1px solid transparent;
+  transition: background 0.12s;
+}
+
+.row + .row {
+  border-top-color: rgba(35, 40, 56, 0.55);
+}
+
+.row:hover {
+  background: #1a1f2c;
+}
+
+.row.active {
+  background: #1d2637;
+  border-left-color: var(--accent);
+}
+
+.row.empty {
+  opacity: 0.42;
+}
+
+.row.dragging {
+  opacity: 0.35;
+}
+
+/* 拖拽落点指示线 */
+.row.drop-above {
+  border-top-color: #3b82f6;
+}
+
+.row.drop-below {
+  border-bottom-color: #3b82f6;
+}
+
+.col-l {
+  min-width: 0;
+  flex: 1;
+}
+
+.name {
+  font-size: 13px;
+  color: #dcdfe6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 148px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pin {
+  flex: 0 0 auto;
+  font-size: 9px;
+  line-height: 13px;
+  padding: 0 3px;
+  border-radius: 2px;
+  color: #ffd400;
+  border: 1px solid rgba(255, 212, 0, 0.45);
+  background: rgba(255, 212, 0, 0.10);
+}
+
+.pin.tail {
+  color: #8b90a0;
+  border-color: rgba(139, 144, 160, 0.4);
+  background: rgba(139, 144, 160, 0.12);
+}
+
+.code {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tag {
+  font-size: 10px;
+  padding: 0 3px;
+  border-radius: 2px;
+  background: #232936;
+  color: #8b90a0;
+  line-height: 13px;
+}
+
+.col-r {
+  text-align: right;
+  flex: 0 0 74px;
+}
+
+.price {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pct {
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+.none {
+  padding: 24px 12px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* 右键菜单（挂在 body 上，不用 scoped 前缀） */
+</style>
+
+<style>
+.ctx-menu {
+  position: fixed;
+  z-index: 3000;
+  min-width: 132px;
+  padding: 4px;
+  background: #1d2434;
+  border: 1px solid #313a52;
+  border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+.ctx-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: #c9cedb;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.ctx-item:hover {
+  background: #27314a;
+  color: #fff;
+}
+
+.ctx-item.danger {
+  color: #e0756d;
+}
+
+.ctx-item.danger:hover {
+  background: rgba(224, 117, 109, 0.12);
+}
+
+.ctx-ic {
+  font-size: 10px;
+  width: 12px;
+  text-align: center;
+}
+
+.ctx-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 2999;
+}
+</style>

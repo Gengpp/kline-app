@@ -1,0 +1,56 @@
+/**
+ * 统一网络层：axios 实例 + 响应拦截器。
+ * 后端统一返回 { code, message, data }，code === 0 为成功，
+ * 这里在拦截器里直接解包成 data，业务层拿到的就是纯数据；
+ * 失败统一抛出带中文描述的 Error，调用方只需 try/catch。
+ */
+import axios from 'axios';
+
+const http = axios.create({
+  // 开发环境走 vite 代理（/api → 8787）；部署时可用 VITE_API_BASE 指向独立后端
+  baseURL: import.meta.env.VITE_API_BASE || '',
+  timeout: 20000,
+  headers: { Accept: 'application/json' },
+});
+
+http.interceptors.response.use(
+  (res) => {
+    const j = res.data;
+    // 兼容非包封返回（例如直接给数组），避免格式变化直接崩掉
+    if (!j || typeof j !== 'object' || !('code' in j)) return j;
+    if (j.code !== 0) {
+      const err = new Error(j.message || `接口错误 ${j.code}`);
+      err.status = j.code;
+      return Promise.reject(err);
+    }
+    return j.data;
+  },
+  (err) => {
+    const status = err.response?.status;
+    const body = err.response?.data;
+    let msg = body?.message;
+    if (!msg) {
+      if (err.code === 'ECONNABORTED') msg = '请求超时，后端未响应';
+      else if (status === 404) msg = '接口或该标的数据不存在';
+      else if (status >= 500) msg = `服务端错误 ${status}`;
+      else if (err.message === 'Network Error') msg = '无法连接后端服务，请确认已启动';
+      else msg = err.message || '请求失败';
+    }
+    const e = new Error(msg);
+    e.status = status;
+    return Promise.reject(e);
+  },
+);
+
+export const getHealth = () => http.get('/api/health');
+export const getWatchlist = () => http.get('/api/watchlist');
+export const getKline = (code, period, limit = 800) =>
+  http.get('/api/kline', { params: { code, period, limit } });
+export const getIntraday = (code, date) =>
+  http.get('/api/intraday', { params: { code, date } });
+export const getIntradayDates = (code) =>
+  http.get('/api/intraday/dates', { params: { code } });
+export const getQuote = (code) => http.get('/api/quote', { params: { code } });
+
+export { http };
+export default http;

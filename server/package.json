@@ -1,0 +1,14 @@
+{
+  "name": "stock-kline-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "自选股 K 线与分时数据 API（读取本地 CSV，零依赖）",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

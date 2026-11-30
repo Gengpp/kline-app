@@ -1,0 +1,658 @@
+<template>
+  <div class="kline-wrap">
+    <div ref="el" class="chart" />
+    <div v-if="loading" class="mask"><span class="dot" />加载中…</div>
+    <div v-else-if="empty" class="mask empty">暂无 K 线数据</div>
+  </div>
+</template>
+
+<script setup>
+/**
+ * K 线图：基于 klinecharts（v10）实现。
+ * 主图蜡烛 + 可多选主图指标（MA/EMA/SMA/BBI/BOLL/SAR/AVP），
+ * 成交量独立窗格，副图指标可从全部内置指标中切换。
+ * A 股涨停蜡烛高亮为亮黄色（规则见 computeLimitFlags）。
+ * 双击蜡烛柱 → 抛出 pick-bar（交易日），由外层打开当日分时。
+ */
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { init, dispose, registerIndicator } from 'klinecharts';
+
+const props = defineProps({
+  data: { type: Object, default: null },
+  /** 叠加在主图上的指标名列表 */
+  mainInds: { type: Array, default: () => ['MA'] },
+  /** 副图窗格当前指标名 */
+  subInd: { type: String, default: 'MACD' },
+  stockCode: { type: String, default: '' },
+  stockKind: { type: String, default: '' },
+  stockName: { type: String, default: '' },
+  loading: { type: Boolean, default: false },
+  availDates: { type: Array, default: () => [] },
+});
+const emit = defineEmits(['pick-bar']);
+
+const UP = '#ef4444';
+const DOWN = '#22c55e';
+const MUTED = '#787b86';
+const GRID = 'rgba(58,65,85,0.45)';
+
+const el = ref(null);
+let chart = null;
+let ro = null;
+/** 当前数据的时间戳序列，点击时用于把 timestamp 反查成索引 */
+let tsList = [];
+
+const PANE_MAIN = 'candle_pane';
+const PANE_VOL = 'pane_vol';
+const PANE_IND = 'pane_ind';
+const MARK_ID = 'fenshi_mark';
+const LIMIT_ID = 'limit_up_mark';
+const VISIBLE_BARS = 120;
+
+/** 本地有分时的交易日（YYYY-MM-DD），用于在主图上标注 */
+const markSet = new Set();
+/** 涨停蜡烛的时间戳集合（由 applyLimitFlags 维护） */
+const limitFlags = new Set();
+
+/** 涨停高亮颜色：想要换色改这里即可 */
+const LIMIT_COLOR = '#ffe100';
+const LIMIT_BORDER = '#f5c400';
+
+const empty = computed(() => !props.data || !props.data.bars || !props.data.bars.length);
+
+/** 时间戳 → 本地日期字符串 */
+function dayKey(ts) {
+  const d = new Date(ts);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/**
+ * 自定义指标：在有本地分时的那根 K 线上画淡蓝虚框。
+ * klinecharts 内置 overlay 没有矩形，所以这里自己接管绘制（draw 返回 true 表示完全自绘）。
+ */
+registerIndicator({
+  name: 'FENSHI_MARK',
+  shortName: '',
+  series: 'price',
+  calc: () => [],
+  shouldUpdate: () => true,
+  draw: ({ ctx, chart, xAxis, yAxis }) => {
+    if (!markSet.size) return true;
+    const list = chart.getDataList();
+    if (!list.length) return true;
+    const vr = chart.getVisibleRange();
+    const from = Math.max(0, vr.from);
+    const to = Math.min(list.length - 1, vr.to);
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(56,140,255,0.10)';
+    ctx.strokeStyle = 'rgba(122,180,255,0.95)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+
+    // 上下留白，让框明显「包住」蜡烛，而不是贴着 high/low 与蜡烛描边糊在一起
+    const PAD = 4;
+
+    for (let i = from; i <= to; i++) {
+      const d = list[i];
+      if (!d || !markSet.has(dayKey(d.timestamp))) continue;
+      const x1 = xAxis.convertTimestampToPixel(d.timestamp);
+      const x2 = i + 1 < list.length ? xAxis.convertTimestampToPixel(list[i + 1].timestamp) : x1 + 12;
+      const w = Math.max(3, Math.abs(x2 - x1) - 4);
+      const yT = yAxis.convertToPixel(d.high) - PAD;
+      const yB = yAxis.convertToPixel(d.low) + PAD;
+      const h = Math.max(5, yB - yT);
+      const xL = x1 - w / 2;
+      ctx.fillRect(xL, yT, w, h);
+      ctx.strokeRect(xL + 0.5, yT + 0.5, w - 1, h - 1);
+    }
+
+    ctx.restore();
+    return true;
+  },
+});
+
+/**
+ * 自定义指标：把涨停蜡烛重涂成亮黄色。
+ * 蜡烛是实心矩形 + 上下影线，直接按几何位置覆盖一层黄色即可「变色」。
+ */
+registerIndicator({
+  name: 'LIMIT_UP_MARK',
+  shortName: '',
+  series: 'price',
+  calc: () => [],
+  shouldUpdate: () => true,
+  draw: ({ ctx, chart, xAxis, yAxis }) => {
+    if (!limitFlags.size) return true;
+    const list = chart.getDataList();
+    if (!list.length) return true;
+    const vr = chart.getVisibleRange();
+    const from = Math.max(0, vr.from);
+    const to = Math.min(list.length - 1, vr.to);
+    // 与内置 candle_solid 完全一致的几何参数
+    const { gapBar, halfGapBar } = chart.getBarSpace();
+    const correction = gapBar % 2 === 0 ? 1 : 0;
+
+    ctx.save();
+    ctx.strokeStyle = LIMIT_COLOR;
+    ctx.fillStyle = LIMIT_COLOR;
+    ctx.lineWidth = 1;
+
+    for (let i = from; i <= to; i++) {
+      const d = list[i];
+      if (!d || !limitFlags.has(d.timestamp)) continue;
+      const x = xAxis.convertTimestampToPixel(d.timestamp);
+      const yH = yAxis.convertToPixel(d.high);
+      const yL = yAxis.convertToPixel(d.low);
+      // 影线
+      ctx.fillRect(x, yH, 1, Math.max(1, yL - yH));
+      // 实体：填充 + 描边（外扩 0.5px 盖住原描边）
+      const yT = yAxis.convertToPixel(Math.max(d.open, d.close)) - 0.5;
+      const yB = yAxis.convertToPixel(Math.min(d.open, d.close)) + 0.5;
+      const bw = gapBar + correction + 1;
+      ctx.fillRect(x - halfGapBar - 0.5, yT, bw, Math.max(1, yB - yT));
+      ctx.strokeRect(x - halfGapBar - 0.5, yT, bw, Math.max(1, yB - yT));
+    }
+
+    ctx.restore();
+    return true;
+  },
+});
+
+// ---------------- 涨停判定 ----------------
+/**
+ * A 股涨停判定：
+ * - 主板 10%（60/00），创业板/科创板 20%（30/68），北交所 30%（8/4 开头），ST 5%
+ * - 只对股票生效；ETF（5/15/16 开头）与港股/期货/板块不适用
+ * - 判定：收盘价 >= round(昨收 × (1+比例), 2)（A 股最小变动 0.01）
+ */
+function computeLimitFlags(bars) {
+  const flags = new Set();
+  if (!bars || bars.length < 2 || props.stockKind !== 'ashare') return flags;
+  // 只对日 K 判定：周/月 K 单根涨幅天然超过 10%，分钟 K 一根不足一个交易日，都会误判
+  if (!props.data || props.data.period !== 'day') return flags;
+  const num = (props.stockCode || '').split('.')[0];
+  if (!/^\d{6}$/.test(num) || /^[5]|^1[56]/.test(num)) return flags;
+
+  let ratio = 0.10;
+  if (num.startsWith('68') || num.startsWith('30')) ratio = 0.20;
+  else if (/^[48]/.test(num)) ratio = 0.30;
+  if ((props.stockName || '').toUpperCase().includes('ST')) ratio = 0.05;
+
+  for (let i = 1; i < bars.length; i++) {
+    const prevClose = bars[i - 1][2];
+    if (!Number.isFinite(prevClose) || prevClose <= 0) continue;
+    const limit = Math.round(prevClose * (1 + ratio) * 100) / 100;
+    if (bars[i][2] >= limit - 1e-6) flags.add(tsOf(bars[i][0]));
+  }
+  return flags;
+}
+
+function applyLimitFlags() {
+  limitFlags.clear();
+  computeLimitFlags(props.data && props.data.bars).forEach((ts) => limitFlags.add(ts));
+  if (!chart) return;
+  try {
+    chart.overrideIndicator({ id: LIMIT_ID, extendData: { rev: Date.now() } });
+  } catch {
+    /* 版本差异时忽略 */
+  }
+}
+
+// ---------------- 数据转换 ----------------
+/** 'YYYY-MM-DD' / 'YYYY-MM-DD HH:MM' → 本地时区毫秒时间戳 */
+function tsOf(t) {
+  const [d, hm] = String(t).split(' ');
+  const [y, m, dd] = d.split('-').map(Number);
+  const [hh, mm] = (hm || '00:00').split(':').map(Number);
+  return new Date(y, m - 1, dd, hh, mm, 0, 0).getTime();
+}
+
+/**
+ * 后端 bar 结构 [t, o, c, h, l, v] → klinecharts KLineData
+ * 本地数据没有成交额字段，用典型价 (h+l+c)/3 × 成交量 近似 turnover，
+ * 这样内置 AVP（累计成交额/累计成交量 = 累计均价/VWAP）才有意义，
+ * 否则 AVP 恒为 0 会把主图 Y 轴拉到 0。
+ */
+function toKLine(bars) {
+  return bars.map(([t, o, c, h, l, v]) => ({
+    timestamp: tsOf(t),
+    open: o,
+    high: h,
+    low: l,
+    close: c,
+    volume: v,
+    turnover: v * ((h + l + c) / 3),
+  }));
+}
+
+/** 周期字符串 → klinecharts Period（影响时间轴标签格式） */
+function periodOf(p) {
+  if (!p) return { type: 'day', span: 1 };
+  if (p.startsWith('m')) {
+    const span = +p.slice(1) || 5;
+    return span >= 60 ? { type: 'hour', span: span / 60 } : { type: 'minute', span };
+  }
+  const map = { day: 'day', week: 'week', month: 'month' };
+  return { type: map[p] || 'day', span: 1 };
+}
+
+/** 低价标的用 3 位小数，其余 2 位 */
+function pricePrecisionOf(bars) {
+  const last = bars[bars.length - 1];
+  return last && Math.abs(last[2]) < 5 ? 3 : 2;
+}
+
+// ---------------- 样式 ----------------
+const STYLES = {
+  grid: {
+    horizontal: { color: GRID, size: 1, style: 'dashed' },
+    vertical: { color: 'rgba(58,65,85,0.25)', size: 1, style: 'dashed' },
+  },
+  candle: {
+    type: 'candle_solid',
+    bar: {
+      compareRule: 'current_open',
+      upColor: UP,
+      downColor: DOWN,
+      noChangeColor: MUTED,
+      upBorderColor: UP,
+      downBorderColor: DOWN,
+      noChangeBorderColor: MUTED,
+      upWickColor: UP,
+      downWickColor: DOWN,
+      noChangeWickColor: MUTED,
+    },
+    priceMark: {
+      show: true,
+      high: { show: true, color: MUTED, textSize: 10, textFamily: 'inherit', textWeight: 'normal' },
+      low: { show: true, color: MUTED, textSize: 10, textFamily: 'inherit', textWeight: 'normal' },
+      last: {
+        show: true,
+        upColor: UP,
+        downColor: DOWN,
+        noChangeColor: MUTED,
+        text: { show: true, size: 11, color: '#ffffff', family: 'inherit', weight: 'normal' },
+        line: { show: true, style: 'dashed', dashedValue: [2, 2], size: 1 },
+      },
+    },
+    tooltip: {
+      showRule: 'always',
+      showType: 'standard',
+      text: { size: 11, color: '#c8ccd6', family: 'inherit', weight: 'normal' },
+      rect: { position: 'fixed', paddingLeft: 6, paddingRight: 6, paddingTop: 4, paddingBottom: 4 },
+    },
+  },
+  indicator: {
+    ohlc: { compareRule: 'current_open', upColor: UP, downColor: DOWN, noChangeColor: MUTED },
+    bars: [
+      {
+        upColor: 'rgba(239,68,68,0.85)',
+        downColor: 'rgba(34,197,94,0.85)',
+        noChangeColor: 'rgba(120,123,134,0.6)',
+        borderColor: 'rgba(239,68,68,0.85)',
+        borderSize: 0,
+      },
+    ],
+    lines: [
+      { color: '#f0b90b', size: 1, style: 'solid' },
+      { color: '#4ea8ff', size: 1, style: 'solid' },
+      { color: '#c084fc', size: 1, style: 'solid' },
+      { color: '#26a69a', size: 1, style: 'solid' },
+      { color: '#e6e8ee', size: 1, style: 'solid' },
+    ],
+    lastValueMark: { show: false },
+    tooltip: {
+      showRule: 'always',
+      showType: 'standard',
+      // 关掉「MA5:10,20,60」这种标题行，只留彩色图例
+      title: { showName: false, showParams: false },
+      text: { size: 11, color: '#a8aebc', family: 'inherit', weight: 'normal' },
+      rect: { position: 'fixed', paddingLeft: 6, paddingRight: 6, paddingTop: 3, paddingBottom: 3 },
+    },
+  },
+  xAxis: {
+    axisLine: { show: true, color: '#2b3142', size: 1 },
+    tickLine: { show: false, color: '#2b3142', size: 1, length: 3 },
+    tickText: { show: true, color: MUTED, size: 10, family: 'inherit', weight: 'normal' },
+  },
+  yAxis: {
+    axisLine: { show: false, color: '#2b3142', size: 1 },
+    tickLine: { show: false, color: '#2b3142', size: 1, length: 3 },
+    tickText: { show: true, color: MUTED, size: 10, family: 'inherit', weight: 'normal' },
+  },
+  separator: { size: 1, color: '#232838', fill: true, activeBackgroundColor: 'rgba(59,130,246,0.12)' },
+  crosshair: {
+    horizontal: {
+      line: { show: true, style: 'dashed', dashedValue: [3, 3], size: 1, color: '#4b5563' },
+      text: { show: true, color: '#e6e8ee', size: 11, family: 'inherit', weight: 'normal', borderColor: '#3a4155', borderSize: 1, paddingLeft: 4, paddingRight: 4, paddingTop: 2, paddingBottom: 2, backgroundColor: '#3a4155' },
+    },
+    vertical: {
+      line: { show: true, style: 'dashed', dashedValue: [3, 3], size: 1, color: '#4b5563' },
+      text: { show: true, color: '#e6e8ee', size: 11, family: 'inherit', weight: 'normal', borderColor: '#3a4155', borderSize: 1, paddingLeft: 4, paddingRight: 4, paddingTop: 2, paddingBottom: 2, backgroundColor: '#3a4155' },
+    },
+  },
+};
+
+// ---------------- 图表生命周期 ----------------
+function buildPanes() {
+  if (!chart) return;
+  // 同一 pane 内的多个指标必须传 isStack=true，否则后建的会把先建的替换掉
+  props.mainInds.forEach((name) => chart.createIndicator(mainCreate(name), true));
+  chart.createIndicator({ name: 'FENSHI_MARK', id: MARK_ID, paneId: PANE_MAIN }, true);
+  chart.createIndicator({ name: 'LIMIT_UP_MARK', id: LIMIT_ID, paneId: PANE_MAIN }, true);
+  chart.createIndicator({ name: 'VOL', paneId: PANE_VOL });
+  chart.createIndicator(subCreate(), true);
+  resizePanes();
+}
+
+function mainCreate(name) {
+  // 与原版一致：MA 用 5/10/20/60；其余用内置默认参数
+  return {
+    name,
+    id: name,
+    paneId: PANE_MAIN,
+    ...(name === 'MA' ? { calcParams: [5, 10, 20, 60] } : {}),
+  };
+}
+
+/** 副图指标精度：内置默认 4 位小数太啰嗦，按量纲手动收敛 */
+const SUB_PRECISION = {
+  MACD: 3, DMA: 3, MTM: 3, TRIX: 3,
+  KDJ: 1, RSI: 1, WR: 1, PSY: 1, CCI: 1,
+};
+
+function subCreate() {
+  return {
+    name: props.subInd,
+    id: props.subInd,
+    paneId: PANE_IND,
+    precision: SUB_PRECISION[props.subInd] ?? 2,
+  };
+}
+
+/** 主图指标增减：按 id（=指标名）差量增删，避免整图重建 */
+function syncMainInds(newList, oldList) {
+  if (!chart) return;
+  (oldList || []).forEach((name) => {
+    if (!newList.includes(name)) {
+      try {
+        chart.removeIndicator({ paneId: PANE_MAIN, id: name });
+      } catch {
+        /* 不存在时忽略 */
+      }
+    }
+  });
+  newList.forEach((name) => {
+    if (!(oldList || []).includes(name)) {
+      chart.createIndicator(mainCreate(name), true);
+    }
+  });
+}
+
+/** 更新「有分时」的日期集合并触发重绘 */
+function applyMarks() {
+  markSet.clear();
+  const period = props.data && props.data.period;
+  // 分钟线的一根 bar 只是当天的一部分，分时按交易日标记没有意义
+  if (period && period.startsWith('m')) return;
+  props.availDates.forEach((d) => markSet.add(String(d).slice(0, 10)));
+  if (!chart) return;
+  try {
+    chart.overrideIndicator({ id: MARK_ID, extendData: { rev: Date.now() } });
+  } catch {
+    /* 版本差异时忽略，最坏情况是标记晚一帧出现 */
+  }
+}
+
+/** 副图固定高度，主图吃掉剩余空间；否则三块会被均分，MACD 挤成一条缝 */
+function resizePanes() {
+  if (!chart) return;
+  try {
+    chart.setPaneOptions({ id: PANE_VOL, height: 86, minHeight: 60 });
+    chart.setPaneOptions({ id: PANE_IND, height: 96, minHeight: 60 });
+  } catch {
+    /* 版本差异时忽略 */
+  }
+}
+
+function switchIndicator() {
+  if (!chart) return;
+  chart.removeIndicator({ paneId: PANE_IND });
+  chart.createIndicator(subCreate(), true);
+  resizePanes();
+}
+
+/** 让可见区域约等于 VISIBLE_BARS 根，避免 800 根挤在一起 */
+function fitVisible() {
+  if (!chart || !el.value) return;
+  const w = el.value.clientWidth || 900;
+  const space = Math.max(2, Math.min(30, (w - 60) / VISIBLE_BARS));
+  try {
+    chart.setBarSpace(space);
+  } catch {
+    /* 版本差异时忽略，库会自行适配 */
+  }
+}
+
+function load() {
+  if (!chart) return;
+  const d = props.data;
+  if (!d || !d.bars || !d.bars.length) {
+    tsList = [];
+    chart.resetData();
+    return;
+  }
+  const bars = toKLine(d.bars);
+  tsList = bars.map((b) => b.timestamp);
+  chart.setSymbol({ ticker: d.code || 'X', pricePrecision: pricePrecisionOf(d.bars), volumePrecision: 0 });
+  chart.setPeriod(periodOf(d.period));
+  chart.setDataLoader({
+    getBars: ({ type, callback }) => {
+      if (type === 'init') callback(bars);
+      else callback([], false);
+    },
+  });
+  fitVisible();
+  applyMarks();
+  applyLimitFlags();
+}
+
+// ---------------- 交互：双击蜡烛看分时 ----------------
+let lastClick = { t: 0, i: -1 };
+
+function idxOfTimestamp(ts) {
+  if (!Number.isFinite(ts)) return -1;
+  const i = tsList.indexOf(ts);
+  if (i >= 0) return i;
+  // 分钟线同一天有多个 bar，允许落到最近的同 timestamp 上
+  let best = -1;
+  let bestDiff = Infinity;
+  for (let k = 0; k < tsList.length; k++) {
+    const diff = Math.abs(tsList[k] - ts);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = k;
+    }
+  }
+  return bestDiff <= 60 * 1000 ? best : -1;
+}
+
+function emitByIndex(i) {
+  const d = props.data;
+  if (!d || !d.bars[i]) return;
+  emit('pick-bar', d.bars[i][0]);
+}
+
+/** klinecharts 的蜡烛柱点击：320ms 内同柱子点两次算双击 */
+function onBarClick(payload) {
+  const p = payload || {};
+  const ts = p.kLineData?.timestamp ?? p.timestamp;
+  const i = Number.isFinite(p.dataIndex) ? p.dataIndex : idxOfTimestamp(ts);
+  if (i < 0) return;
+  const now = Date.now();
+  if (now - lastClick.t < 320 && lastClick.i === i) {
+    lastClick = { t: 0, i: -1 };
+    emitByIndex(i);
+  } else {
+    lastClick = { t: now, i };
+  }
+}
+
+/** 兜底：容器原生双击（点在空白处也响应），按横坐标换算到柱子 */
+function onDomDblclick(e) {
+  if (!chart || empty.value || !el.value) return;
+  const rect = el.value.getBoundingClientRect();
+  let point = null;
+  try {
+    point = chart.convertFromPixel(
+      [{ x: e.clientX - rect.left, y: e.clientY - rect.top }],
+      { paneId: PANE_MAIN },
+    );
+  } catch {
+    point = null;
+  }
+  const pts = Array.isArray(point) ? point[0] : point;
+  if (!pts) return;
+
+  let i = -1;
+  if (Number.isFinite(pts.dataIndex)) i = pts.dataIndex;
+  else if (Number.isFinite(pts.timestamp)) i = idxOfTimestamp(pts.timestamp);
+  if (i < 0) return;
+
+  // 点在最右侧空白区会算出超出数据的索引，收敛到最后一根
+  const idx = Math.min(Math.max(0, i), tsList.length - 1);
+  if (tsList.length) emitByIndex(idx);
+}
+
+onMounted(() => {
+  chart = init(el.value, {
+    locale: 'zh-CN',
+    styles: STYLES,
+    layout: { barSpaceLimit: { min: 1, max: 40 } },
+  });
+  if (!chart) return;
+
+  // 中文场景不需要千分位，4621.31万 比 4,621.31万 更自然
+  chart.setThousandsSeparator({ sign: '' });
+
+  // 成交量等大数字用中文单位，避免出现 250M 这种英文缩写
+  chart.setFormatter({
+    formatBigNumber: (value) => {
+      const v = Number(value);
+      if (!Number.isFinite(v)) return String(value);
+      const a = Math.abs(v);
+      if (a >= 1e8) return (v / 1e8).toFixed(2) + '亿';
+      if (a >= 1e4) return (v / 1e4).toFixed(2) + '万';
+      return String(Math.round(v));
+    },
+  });
+
+  buildPanes();
+  chart.subscribeAction('onCandleBarClick', onBarClick);
+  el.value.addEventListener('dblclick', onDomDblclick);
+
+  ro = new ResizeObserver(() => {
+    if (!chart) return;
+    chart.resize();
+  });
+  ro.observe(el.value);
+
+  load();
+});
+
+onBeforeUnmount(() => {
+  if (ro) {
+    ro.disconnect();
+    ro = null;
+  }
+  if (el.value) el.value.removeEventListener('dblclick', onDomDblclick);
+  if (chart) {
+    try {
+      chart.unsubscribeAction('onCandleBarClick', onBarClick);
+    } catch {
+      /* 忽略 */
+    }
+  }
+  if (chart || el.value) {
+    try {
+      dispose(el.value);
+    } catch {
+      /* 忽略 */
+    }
+    chart = null;
+  }
+});
+
+watch(
+  () => props.data,
+  () => nextTick(load),
+);
+watch(
+  () => props.mainInds,
+  (nv, ov) => nextTick(() => syncMainInds(nv, ov)),
+);
+watch(
+  () => props.subInd,
+  () => nextTick(switchIndicator),
+);
+watch(
+  () => props.availDates,
+  () => nextTick(applyMarks),
+);
+watch(
+  () => [props.stockCode, props.stockKind, props.stockName],
+  () => nextTick(applyLimitFlags),
+);
+</script>
+
+<style scoped>
+.kline-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.chart {
+  width: 100%;
+  height: 100%;
+}
+
+.mask {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(13, 17, 23, 0.55);
+  color: var(--muted);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.mask.empty {
+  background: transparent;
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse 0.9s infinite ease-in-out;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+</style>
