@@ -649,6 +649,8 @@ function switchIndicator() {
   resizePanes();
 }
 
+const DEFAULT_OFFSET_RIGHT = 80; // klinecharts 默认右距：K 线贴右侧显示
+
 /** 让可见区域约等于 VISIBLE_BARS 根，避免 800 根挤在一起 */
 function fitVisible() {
   if (!chart || !el.value) return;
@@ -656,6 +658,11 @@ function fitVisible() {
   const space = Math.max(2, Math.min(30, (w - 60) / VISIBLE_BARS));
   try {
     chart.setBarSpace(space);
+    // K 线根数少（总宽度铺不满绘图区）时改为左对齐：把「最后一根 → 右边缘」
+    // 的距离撑大，而不是让稀疏的 K 线挤在右边、左边留大片空白
+    const n = props.data && props.data.bars ? props.data.bars.length : 0;
+    const plotW = w - 64; // 扣除右侧价格轴
+    chart.setOffsetRightDistance(n * space < plotW ? Math.max(DEFAULT_OFFSET_RIGHT, plotW - n * space + 8) : DEFAULT_OFFSET_RIGHT);
   } catch {
     /* 版本差异时忽略，库会自行适配 */
   }
