@@ -1,8 +1,8 @@
 <template>
   <div class="kline-wrap">
     <div ref="el" class="chart" />
-    <!-- 十字光标联动行情面板（同花顺式）：光标定位哪根K线就显示哪天，未悬停时显示最新一根 -->
-    <div v-if="panel && !empty" class="hover-panel">
+    <!-- 十字光标联动行情面板（同花顺式）：跟随光标偏移显示、不遮住正在查看的蜡烛，未悬停时隐藏 -->
+    <div v-if="panel && !empty && crossPos" class="hover-panel" :style="panelStyle">
       <div class="hp-row hp-time">
         <span class="hp-k">时间</span>
         <span class="hp-v">{{ panel.date }}</span>
@@ -443,8 +443,26 @@ const STYLES = {
 };
 
 // ---------------- 十字光标联动行情面板 ----------------
-/** 光标当前定位的 bar 索引；null = 未悬停，显示最后一根 */
+/** 光标当前定位的 bar 索引；null = 未悬停（面板随之隐藏，不遮挡K线） */
 const hoverIdx = ref(null);
+/** 光标在容器内的像素坐标；null = 未悬停 */
+const crossPos = ref(null);
+
+/** 面板跟随光标：默认在光标右侧偏移；靠近右边缘时翻到左侧；上下夹在容器内，绝不压住正在查看的那根蜡烛 */
+const PANEL_W = 236; // 实测渲染宽度 ≈230，留余量
+const PANEL_H = 236; // 实测渲染高度 ≈230
+const panelStyle = computed(() => {
+  const pos = crossPos.value;
+  if (!pos || !el.value) return {};
+  const w = el.value.clientWidth || 900;
+  const h = el.value.clientHeight || 500;
+  let left = pos.x + 18;
+  if (left + PANEL_W > w - 64) left = pos.x - 18 - PANEL_W; // 64 ≈ 右侧价格轴宽度，翻到光标左侧
+  left = Math.max(4, left);
+  let top = pos.y - PANEL_H / 2;
+  top = Math.max(4, Math.min(h - PANEL_H - 4, top));
+  return { left: `${left}px`, top: `${top}px` };
+});
 
 /** 价格小数位：低价标的 3 位（与主图精度规则一致） */
 function panelPrec(price) {
@@ -505,9 +523,9 @@ const panel = computed(() => {
 });
 
 /**
- * 十字光标移动 → 更新面板定位。
+ * 十字光标移动 → 更新面板内容与位置。
  * v10 的 onCrosshairChange payload 只有 {x, y, paneId}，dataIndex 需用 convertFromPixel 反查；
- * 移出图表时库通常不再触发事件，面板冻结在最后悬停位置（与同花顺行为一致）。
+ * 移出图表时由容器 mouseleave 清掉坐标，面板随之隐藏（不残留遮挡K线）。
  */
 function onCrosshair(payload) {
   const p = payload || {};
@@ -515,6 +533,7 @@ function onCrosshair(payload) {
     hoverIdx.value = null;
     return;
   }
+  crossPos.value = { x: p.x, y: p.y };
   let i = -1;
   try {
     const pts = chart.convertFromPixel([{ x: p.x, y: p.y }], { paneId: PANE_MAIN });
@@ -654,7 +673,8 @@ function load() {
 }
 
 // ---------------- 交互：双击蜡烛看分时 ----------------
-let lastClick = { t: 0, i: -1 };
+// 只用容器原生 dblclick（真双击才触发）。klinecharts 的 onCandleBarClick 单击可能触发多次，
+// 手动计双击会误伤成单击弹窗，故不订阅该事件。
 
 function idxOfTimestamp(ts) {
   if (!Number.isFinite(ts)) return -1;
@@ -679,22 +699,10 @@ function emitByIndex(i) {
   emit('pick-bar', d.bars[i][0]);
 }
 
-/** klinecharts 的蜡烛柱点击：320ms 内同柱子点两次算双击 */
-function onBarClick(payload) {
-  const p = payload || {};
-  const ts = p.kLineData?.timestamp ?? p.timestamp;
-  const i = Number.isFinite(p.dataIndex) ? p.dataIndex : idxOfTimestamp(ts);
-  if (i < 0) return;
-  const now = Date.now();
-  if (now - lastClick.t < 320 && lastClick.i === i) {
-    lastClick = { t: 0, i: -1 };
-    emitByIndex(i);
-  } else {
-    lastClick = { t: now, i };
-  }
-}
-
-/** 兜底：容器原生双击（点在空白处也响应），按横坐标换算到柱子 */
+/**
+ * 容器原生双击：按横坐标换算到柱子索引后打开当日分时。
+ * 单击不会触发 dblclick，不会再出现单击弹分时的问题。
+ */
 function onDomDblclick(e) {
   if (!chart || empty.value || !el.value) return;
   const rect = el.value.getBoundingClientRect();
@@ -744,9 +752,10 @@ onMounted(() => {
   });
 
   buildPanes();
-  chart.subscribeAction('onCandleBarClick', onBarClick);
   chart.subscribeAction('onCrosshairChange', onCrosshair);
   el.value.addEventListener('dblclick', onDomDblclick);
+  // 鼠标移出图表：隐藏联动面板，不残留遮挡
+  el.value.addEventListener('mouseleave', onChartLeave);
 
   ro = new ResizeObserver(() => {
     if (!chart) return;
@@ -759,15 +768,23 @@ onMounted(() => {
   if (props.dimKline) applyDim();
 });
 
+/** 鼠标移出图表：清掉光标坐标，联动面板隐藏 */
+function onChartLeave() {
+  crossPos.value = null;
+  hoverIdx.value = null;
+}
+
 onBeforeUnmount(() => {
   if (ro) {
     ro.disconnect();
     ro = null;
   }
-  if (el.value) el.value.removeEventListener('dblclick', onDomDblclick);
+  if (el.value) {
+    el.value.removeEventListener('dblclick', onDomDblclick);
+    el.value.removeEventListener('mouseleave', onChartLeave);
+  }
   if (chart) {
     try {
-      chart.unsubscribeAction('onCandleBarClick', onBarClick);
       chart.unsubscribeAction('onCrosshairChange', onCrosshair);
     } catch {
       /* 忽略 */
@@ -873,14 +890,12 @@ watch(
   }
 }
 
-/* 十字光标联动行情面板：右上角悬浮，不拦截图表交互 */
+/* 十字光标联动行情面板：位置由行内样式（跟随光标）控制，不拦截图表交互 */
 .hover-panel {
   position: absolute;
-  top: 10px;
-  right: 62px;
   min-width: 168px;
   padding: 8px 10px 6px;
-  background: rgba(20, 24, 33, 0.88);
+  background: rgba(20, 24, 33, 0.92);
   border: 1px solid rgba(239, 68, 68, 0.45);
   border-radius: 6px;
   font-size: 12px;
