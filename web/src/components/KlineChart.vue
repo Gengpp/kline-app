@@ -72,6 +72,8 @@ const props = defineProps({
   availDates: { type: Array, default: () => [] },
   /** 弱化K线：蜡烛降到刚好隐约可见，突出均线等叠加指标 */
   dimKline: { type: Boolean, default: false },
+  /** MA 均线周期参数（可自定义，如 [5,20,55,233]） */
+  maParams: { type: Array, default: () => [5, 10, 20, 60] },
 });
 const emit = defineEmits(['pick-bar']);
 
@@ -540,12 +542,12 @@ function buildPanes() {
 }
 
 function mainCreate(name) {
-  // 与原版一致：MA 用 5/10/20/60；其余用内置默认参数
+  // MA 用自定义周期参数（默认 5/10/20/60）；其余用内置默认参数
   return {
     name,
     id: name,
     paneId: PANE_MAIN,
-    ...(name === 'MA' ? { calcParams: [5, 10, 20, 60] } : {}),
+    ...(name === 'MA' ? { calcParams: [...props.maParams] } : {}),
   };
 }
 
@@ -801,6 +803,21 @@ watch(
   () => props.dimKline,
   () => nextTick(applyDim),
 );
+watch(
+  () => props.maParams,
+  () => nextTick(rebuildMa),
+);
+
+/** MA 参数变更：移除重建该指标（calcParams 不支持原地更新），图例标签随之变为 MA55/MA233 等 */
+function rebuildMa() {
+  if (!chart || !props.mainInds.includes('MA')) return;
+  try {
+    chart.removeIndicator({ paneId: PANE_MAIN, id: 'MA' });
+  } catch {
+    /* 不存在时忽略 */
+  }
+  chart.createIndicator(mainCreate('MA'), true);
+}
 watch(
   () => [props.stockCode, props.stockKind, props.stockName],
   () => nextTick(applyLimitFlags),

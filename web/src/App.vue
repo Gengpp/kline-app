@@ -44,13 +44,18 @@
           >
             弱化K线
           </button>
-          <el-popover placement="bottom-start" :width="150" trigger="click">
+          <el-popover placement="bottom-start" :width="190" trigger="click">
             <template #reference>
               <button class="pbtn" :class="{ on: mainInds.length > 0 }">
                 主图指标({{ mainInds.length }})
               </button>
             </template>
             <div class="ind-menu">
+              <div class="ind-ops">
+                <button class="lnk" @click="selectAllMain">全选</button>
+                <button class="lnk" @click="clearMain">全部取消</button>
+                <span class="ops-tip">清空即裸K线</span>
+              </div>
               <label v-for="m in MAIN_IND_LIST" :key="m" class="ind-opt">
                 <input
                   type="checkbox"
@@ -59,6 +64,16 @@
                 />
                 <span>{{ MAIN_IND_LABEL[m] || m }}{{ m === 'MA' ? '（默认勾选）' : '' }}</span>
               </label>
+              <div class="ma-param" title="逗号分隔的均线周期，如 5,10,20,60 或 5,20,55,233">
+                <span class="ma-lbl">MA参数</span>
+                <input
+                  v-model="maInput"
+                  class="ma-in"
+                  spellcheck="false"
+                  @change="applyMaParams"
+                  @keyup.enter="applyMaParams"
+                />
+              </div>
             </div>
           </el-popover>
           <span class="lbl">副图</span>
@@ -84,6 +99,7 @@
         :loading="loading"
         :avail-dates="availDates"
         :dim-kline="dimKline"
+        :ma-params="maParams"
         @pick-bar="openIntraday"
       />
 
@@ -164,6 +180,7 @@ function loadIndChoice() {
         main: Array.isArray(v.main) ? v.main.filter((m) => MAIN_IND_LIST.includes(m)) : null,
         sub: typeof v.sub === 'string' && SUB_IND_LIST.includes(v.sub) ? v.sub : null,
         dim: v.dim === true,
+        ma: Array.isArray(v.ma) && v.ma.length ? v.ma.filter((n) => Number.isInteger(n) && n >= 1 && n <= 500) : null,
       };
     }
   } catch {
@@ -178,10 +195,38 @@ const mainInds = ref(saved.main ? [...saved.main].sort((a, b) => (a === 'MA' ? -
 const subInd = ref(saved.sub || 'MACD');
 const dimKline = ref(!!saved.dim);
 
-watch([mainInds, subInd, dimKline], () => {
+/** MA 均线周期参数：默认 5/10/20/60，可在菜单里自定义（如 5,20,55,233） */
+const MA_DEFAULT = [5, 10, 20, 60];
+const maParams = ref(saved.ma && saved.ma.length ? [...saved.ma] : [...MA_DEFAULT]);
+const maInput = ref(maParams.value.join(','));
+
+/** 解析 MA 参数输入：中英文逗号/空格分隔的正整数（1~500），非法输入回退原值 */
+function applyMaParams() {
+  const arr = [
+    ...new Set(
+      maInput.value
+        .split(/[,，\s]+/)
+        .map(Number)
+        .filter((n) => Number.isInteger(n) && n >= 1 && n <= 500),
+    ),
+  ].sort((a, b) => a - b);
+  if (!arr.length) {
+    maInput.value = maParams.value.join(',');
+    return;
+  }
+  maParams.value = arr;
+  maInput.value = arr.join(',');
+}
+
+watch([mainInds, subInd, dimKline, maParams], () => {
   localStorage.setItem(
     IND_KEY,
-    JSON.stringify({ main: mainInds.value, sub: subInd.value, dim: dimKline.value }),
+    JSON.stringify({
+      main: mainInds.value,
+      sub: subInd.value,
+      dim: dimKline.value,
+      ma: maParams.value,
+    }),
   );
 });
 
@@ -189,6 +234,14 @@ function toggleMain(m) {
   const i = mainInds.value.indexOf(m);
   if (i >= 0) mainInds.value = mainInds.value.filter((x) => x !== m);
   else mainInds.value = [...mainInds.value, m];
+}
+
+function selectAllMain() {
+  mainInds.value = [...MAIN_IND_LIST];
+}
+
+function clearMain() {
+  mainInds.value = [];
 }
 
 const items = ref([]);
@@ -529,6 +582,65 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.ind-ops {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 2px 2px 6px;
+  margin-bottom: 3px;
+  border-bottom: 1px dashed rgba(120, 123, 134, 0.25);
+}
+
+.lnk {
+  background: none;
+  border: none;
+  color: #4ea8ff;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.lnk:hover {
+  text-decoration: underline;
+}
+
+.ops-tip {
+  color: #6b7280;
+  font-size: 10px;
+  margin-left: auto;
+}
+
+.ma-param {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 2px 2px;
+  margin-top: 4px;
+  border-top: 1px dashed rgba(120, 123, 134, 0.25);
+  font-size: 12px;
+  color: #c9cedb;
+}
+
+.ma-lbl {
+  flex: none;
+  color: var(--muted, #8a91a3);
+}
+
+.ma-in {
+  width: 110px;
+  background: #1c2029;
+  border: 1px solid #2b3142;
+  border-radius: 4px;
+  color: #e6e8ee;
+  font-size: 12px;
+  padding: 3px 6px;
+  outline: none;
+}
+
+.ma-in:focus {
+  border-color: #4ea8ff;
 }
 
 .ind-opt {
