@@ -53,6 +53,9 @@ export const getIntraday = (code, date) =>
   http.get('/api/intraday', { params: { code, date } });
 export const getIntradayDates = (code) =>
   http.get('/api/intraday/dates', { params: { code } });
+/** 连续分时：所有有分时的交易日拼接（同花顺多日分时式） */
+export const getIntradayAll = (code) =>
+  http.get('/api/intraday/all', { params: { code }, timeout: 30000 });
 export const getQuote = (code) => http.get('/api/quote', { params: { code } });
 
 export { http };

@@ -125,6 +125,15 @@ function handle(url, res) {
     return send(res, { code: id, dates: store.intradayDates(id) });
   }
 
+  // 连续分时：所有有分时的交易日拼接（同花顺多日分时式）
+  if (p === '/api/intraday/all') {
+    const id = (q.get('code') || '').trim();
+    if (!store.getIdSet().has(id)) return fail(res, `未知代码 ${id}`, 404);
+    const all = store.intradayAll(id);
+    if (!all.days.length) return fail(res, `${id} 暂无分时数据`, 404);
+    return send(res, all);
+  }
+
   if (p === '/api/intraday') {
     const id = (q.get('code') || '').trim();
     const date = (q.get('date') || '').trim();

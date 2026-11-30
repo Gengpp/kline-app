@@ -36,6 +36,13 @@
           </button>
         </div>
         <div class="ind">
+          <button
+            class="pbtn"
+            title="把本地所有有分时的交易日拼成同花顺式多日分时"
+            @click="multiDlg = true"
+          >
+            连续分时
+          </button>
           <el-select
             v-if="fqAvailable"
             v-model="fq"
@@ -159,6 +166,12 @@
       :date="dlgDate"
       :avail-dates="availDates"
     />
+
+    <MultiDayIntraday
+      v-model="multiDlg"
+      :code="active ? active.id : ''"
+      :name="active ? active.name : ''"
+    />
   </div>
 </template>
 
@@ -168,6 +181,7 @@ import { ElMessage } from 'element-plus';
 import StockList from './components/StockList.vue';
 import KlineChart from './components/KlineChart.vue';
 import IntradayDialog from './components/IntradayDialog.vue';
+import MultiDayIntraday from './components/MultiDayIntraday.vue';
 import SidePanel from './components/SidePanel.vue';
 import { getIntradayDates, getKline, getKlineFq, getQuote, getWatchlist } from './api';
 
@@ -297,6 +311,8 @@ const loading = ref(false);
 const benchDate = ref('');
 const dlgOpen = ref(false);
 const dlgDate = ref('');
+/** 连续分时弹窗（多日拼接） */
+const multiDlg = ref(false);
 const availDates = ref([]);
 const reqSeq = ref(0);
 const quoteInfo = ref(null);

@@ -433,6 +433,17 @@ function intraday(code, date) {
   return { period: node.period, points: node.points };
 }
 
+/** 连续分时视图：把该标的**所有**有分时的交易日按时间顺序拼接 */
+function intradayAll(code) {
+  const days = [];
+  for (const d of intradayDates(code)) {
+    const node = intraday(code, d);
+    if (!node || !node.points || !node.points.length) continue;
+    days.push({ date: d, period: node.period, prevClose: prevClose(code, d), points: node.points });
+  }
+  return { days };
+}
+
 /** 某交易日的前一交易日收盘价（分时图基准） */
 function prevClose(code, date) {
   const bars = kline(code, 'day');
@@ -447,6 +458,6 @@ module.exports = {
   A_PERIODS, E_PERIODS,
   loadWatchlist, getIdSet, getItem, quote,
   kline, hasPeriod,
-  buildIntradayIndex, intraday, intradayDates, prevClose,
+  buildIntradayIndex, intraday, intradayAll, intradayDates, prevClose,
   get stat() { return intradayStat; },
 };
