@@ -1,6 +1,46 @@
 <template>
   <div class="kline-wrap">
     <div ref="el" class="chart" />
+    <!-- 十字光标联动行情面板（同花顺式）：光标定位哪根K线就显示哪天，未悬停时显示最新一根 -->
+    <div v-if="panel && !empty" class="hover-panel">
+      <div class="hp-row hp-time">
+        <span class="hp-k">时间</span>
+        <span class="hp-v">{{ panel.date }}</span>
+      </div>
+      <div class="hp-row">
+        <span class="hp-k">开盘</span>
+        <span class="hp-v" :style="{ color: panel.openC }">{{ panel.open }}</span>
+        <span class="hp-k">最高</span>
+        <span class="hp-v" :style="{ color: panel.highC }">{{ panel.high }}</span>
+      </div>
+      <div class="hp-row">
+        <span class="hp-k">收盘</span>
+        <span class="hp-v" :style="{ color: panel.closeC }">{{ panel.close }}</span>
+        <span class="hp-k">最低</span>
+        <span class="hp-v" :style="{ color: panel.lowC }">{{ panel.low }}</span>
+      </div>
+      <div class="hp-row">
+        <span class="hp-k">涨幅</span>
+        <span class="hp-v" :style="{ color: panel.chgC }">{{ panel.chgPct }}</span>
+        <span class="hp-k">振幅</span>
+        <span class="hp-v">{{ panel.amplitude }}</span>
+      </div>
+      <div class="hp-row">
+        <span class="hp-k">成交量</span>
+        <span class="hp-v">{{ panel.volText }}</span>
+      </div>
+      <div class="hp-row">
+        <span class="hp-k">成交额</span>
+        <span class="hp-v">{{ panel.amountText }}</span>
+      </div>
+      <div class="hp-row">
+        <span class="hp-k">量比</span>
+        <span class="hp-v" :style="{ color: panel.vrC }">{{ panel.volRatio }}</span>
+        <span class="hp-k" title="本地数据无流通股本，无法计算换手率">换手</span>
+        <span class="hp-v hp-na">—</span>
+      </div>
+      <div class="hp-foot">额为典型价估算；盘后量/额 本地未覆盖</div>
+    </div>
     <div v-if="loading" class="mask"><span class="dot" />加载中…</div>
     <div v-else-if="empty" class="mask empty">暂无 K 线数据</div>
   </div>
@@ -400,6 +440,93 @@ const STYLES = {
   },
 };
 
+// ---------------- 十字光标联动行情面板 ----------------
+/** 光标当前定位的 bar 索引；null = 未悬停，显示最后一根 */
+const hoverIdx = ref(null);
+
+/** 价格小数位：低价标的 3 位（与主图精度规则一致） */
+function panelPrec(price) {
+  return Math.abs(price) < 5 ? 3 : 2;
+}
+/** 成交量：本地单位是股 → A 股惯例按「手」（1手=100股）显示 */
+function volText(v) {
+  const lots = v / 100;
+  if (lots >= 1e8) return (lots / 1e8).toFixed(2) + '亿手';
+  if (lots >= 1e4) return (lots / 1e4).toFixed(2) + '万手';
+  return lots.toFixed(0) + '手';
+}
+/** 成交额：本地日K无额字段，用典型价 (H+L+C)/3 × 量 估算 */
+function amountText(v, h, l, c) {
+  const a = v * ((h + l + c) / 3);
+  if (a >= 1e8) return '≈' + (a / 1e8).toFixed(2) + '亿';
+  if (a >= 1e4) return '≈' + (a / 1e4).toFixed(0) + '万';
+  return '≈' + a.toFixed(0);
+}
+
+const panel = computed(() => {
+  const bars = props.data && props.data.bars;
+  if (!bars || !bars.length) return null;
+  const i = hoverIdx.value != null && hoverIdx.value >= 0 && hoverIdx.value < bars.length
+    ? hoverIdx.value
+    : bars.length - 1;
+  const b = bars[i];
+  const prev = i > 0 ? bars[i - 1] : null;
+  const prevClose = prev ? prev[2] : b[1]; // 上市首日以开盘价兜底
+  const pc = (v) => (v >= prevClose ? UP : DOWN);
+  const pct = (v) => (((v - prevClose) / prevClose) * 100).toFixed(2) + '%';
+  const prec = panelPrec(b[2]);
+  const chg = b[2] - prevClose;
+
+  // 量比：当日量 / 前 5 日均量（与后端 quote 口径一致）
+  const prev5 = bars.slice(Math.max(0, i - 5), i);
+  const avg5 = prev5.length ? prev5.reduce((s, x) => s + x[5], 0) / prev5.length : null;
+  const vr = avg5 ? b[5] / avg5 : null;
+
+  return {
+    date: String(b[0]).replace(' ', ' '),
+    open: b[1].toFixed(prec),
+    close: b[2].toFixed(prec),
+    high: b[3].toFixed(prec),
+    low: b[4].toFixed(prec),
+    openC: pc(b[1]),
+    closeC: pc(b[2]),
+    highC: pc(b[3]),
+    lowC: pc(b[4]),
+    chgPct: pct(b[2]),
+    chgC: chg >= 0 ? UP : DOWN,
+    amplitude: prevClose ? (((b[3] - b[4]) / prevClose) * 100).toFixed(2) + '%' : '—',
+    volText: volText(b[5]),
+    amountText: amountText(b[5], b[3], b[4], b[2]),
+    volRatio: vr ? vr.toFixed(2) : '—',
+    vrC: vr ? (vr >= 1 ? UP : DOWN) : '#8a91a3',
+  };
+});
+
+/**
+ * 十字光标移动 → 更新面板定位。
+ * v10 的 onCrosshairChange payload 只有 {x, y, paneId}，dataIndex 需用 convertFromPixel 反查；
+ * 移出图表时库通常不再触发事件，面板冻结在最后悬停位置（与同花顺行为一致）。
+ */
+function onCrosshair(payload) {
+  const p = payload || {};
+  if (!Number.isFinite(p.x)) {
+    hoverIdx.value = null;
+    return;
+  }
+  let i = -1;
+  try {
+    const pts = chart.convertFromPixel([{ x: p.x, y: p.y }], { paneId: PANE_MAIN });
+    const pt = Array.isArray(pts) ? pts[0] : pts;
+    if (pt) {
+      if (Number.isFinite(pt.dataIndex)) i = pt.dataIndex;
+      else if (pt.kLineData && Number.isFinite(pt.kLineData.timestamp)) i = idxOfTimestamp(pt.kLineData.timestamp);
+    }
+  } catch {
+    i = -1;
+  }
+  hoverIdx.value = i >= 0 ? i : null;
+}
+
 // ---------------- 图表生命周期 ----------------
 function buildPanes() {
   if (!chart) return;
@@ -616,6 +743,7 @@ onMounted(() => {
 
   buildPanes();
   chart.subscribeAction('onCandleBarClick', onBarClick);
+  chart.subscribeAction('onCrosshairChange', onCrosshair);
   el.value.addEventListener('dblclick', onDomDblclick);
 
   ro = new ResizeObserver(() => {
@@ -638,6 +766,7 @@ onBeforeUnmount(() => {
   if (chart) {
     try {
       chart.unsubscribeAction('onCandleBarClick', onBarClick);
+      chart.unsubscribeAction('onCrosshairChange', onCrosshair);
     } catch {
       /* 忽略 */
     }
@@ -725,5 +854,60 @@ watch(
     opacity: 1;
     transform: scale(1.15);
   }
+}
+
+/* 十字光标联动行情面板：右上角悬浮，不拦截图表交互 */
+.hover-panel {
+  position: absolute;
+  top: 10px;
+  right: 62px;
+  min-width: 168px;
+  padding: 8px 10px 6px;
+  background: rgba(20, 24, 33, 0.88);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.7;
+  pointer-events: none;
+  z-index: 5;
+  backdrop-filter: blur(2px);
+}
+
+.hp-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.hp-row + .hp-row {
+  margin-top: 1px;
+}
+
+.hp-k {
+  color: var(--muted);
+  flex: none;
+  width: 34px;
+}
+
+.hp-v {
+  color: var(--text, #e6e8ee);
+  font-variant-numeric: tabular-nums;
+  min-width: 58px;
+}
+
+.hp-time .hp-v {
+  font-weight: 600;
+}
+
+.hp-na {
+  color: #5a6070;
+}
+
+.hp-foot {
+  margin-top: 4px;
+  padding-top: 3px;
+  border-top: 1px dashed rgba(120, 123, 134, 0.3);
+  color: #6b7280;
+  font-size: 10px;
 }
 </style>
