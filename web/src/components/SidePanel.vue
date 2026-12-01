@@ -82,6 +82,7 @@
                 <dt>MA10</dt><dd class="num" :class="vs(quote.ma.ma10)">{{ fmtPx(quote.ma.ma10) }}</dd>
                 <dt>MA20</dt><dd class="num" :class="vs(quote.ma.ma20)">{{ fmtPx(quote.ma.ma20) }}</dd>
                 <dt>MA60</dt><dd class="num" :class="vs(quote.ma.ma60)">{{ fmtPx(quote.ma.ma60) }}</dd>
+                <dt>离5线</dt><dd class="num" :class="bias5Cls">{{ bias5Text }}</dd>
               </dl>
               <div class="hint-line">
                 现价{{ quote.ma.aboveMa20 ? '站上' : '跌破' }} MA20
@@ -130,7 +131,7 @@
                 <dt>5日均量</dt><dd class="num">{{ fmtVol(quote.vol.avg5) }}</dd>
                 <dt>20日均量</dt><dd class="num">{{ fmtVol(quote.vol.avg20) }}</dd>
                 <dt>量比</dt><dd class="num" :class="ratioCls">{{ quote.vol.ratio ?? '—' }}</dd>
-                <dt>今日换手</dt><dd class="num">{{ turnoverText }}</dd>
+                <dt>今日换手</dt><dd class="num" :class="cls">{{ turnoverText }}</dd>
                 <dt>今日额</dt><dd class="num">{{ fmtAmt(quote.last.amount) }}</dd>
                 <dt>年化波动</dt><dd class="num">{{ pctText(quote.vol20, false) }}</dd>
                 <dt>连续</dt>
@@ -208,6 +209,22 @@ const turnoverText = computed(() => {
   const shares = props.floatShares;
   if (!shares || !vol) return '—';
   return ((vol / shares) * 100).toFixed(2) + '%';
+});
+
+/** 乖离5：现价远离 5 日均线幅度 = (收盘 − MA5) / MA5 × 100%，随行情动态计算 */
+const bias5 = computed(() => {
+  const close = props.quote?.last?.close;
+  const ma5 = props.quote?.ma?.ma5;
+  if (!ma5 || close == null) return null;
+  return ((close - ma5) / ma5) * 100;
+});
+const bias5Text = computed(() => {
+  const v = bias5.value;
+  return v == null ? '—' : (v > 0 ? '+' : '') + v.toFixed(2) + '%';
+});
+const bias5Cls = computed(() => {
+  const v = bias5.value;
+  return v == null ? 'flat' : v >= 0 ? 'up' : 'down';
 });
 
 const streakText = computed(() => {

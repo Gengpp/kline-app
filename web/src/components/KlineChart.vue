@@ -37,7 +37,11 @@
         <span class="hp-k">量比</span>
         <span class="hp-v" :style="{ color: panel.vrC }">{{ panel.volRatio }}</span>
         <span class="hp-k" title="换手率 = 当日成交量 ÷ 流通股本；历史日期按当前股本估算">换手</span>
-        <span class="hp-v">{{ panel.turnoverText }}</span>
+        <span class="hp-v" :style="{ color: panel.turnoverC }">{{ panel.turnoverText }}</span>
+      </div>
+      <div class="hp-row">
+        <span class="hp-k" title="乖离5 = (收盘价 − MA5) / MA5 × 100%，正值股价在5日线上方">离5线</span>
+        <span class="hp-v" :style="{ color: panel.bias5C }">{{ panel.bias5Text }}</span>
       </div>
       <div class="hp-foot">额为典型价估算；盘后量/额 本地未覆盖</div>
     </div>
@@ -454,7 +458,7 @@ const crossPos = ref(null);
 
 /** 面板跟随光标：默认在光标右侧偏移；靠近右边缘时翻到左侧；上下夹在容器内，绝不压住正在查看的那根蜡烛 */
 const PANEL_W = 236; // 实测渲染宽度 ≈230，留余量
-const PANEL_H = 236; // 实测渲染高度 ≈230
+const PANEL_H = 258; // 实测渲染高度 ≈252（新增「离5线」行），留余量
 const panelStyle = computed(() => {
   const pos = crossPos.value;
   if (!pos || !el.value) return {};
@@ -510,6 +514,16 @@ const panel = computed(() => {
   // 腾讯行情当日换手 = 1225542手×100 ÷ 7333124145 ≈ 1.67%，与此口径一致
   const shares = props.floatShares;
   const turnoverText = shares > 0 && b[5] > 0 ? ((b[5] / shares) * 100).toFixed(2) + '%' : '—';
+  // 换手率与当日涨跌联动着色（涨红跌绿），与股价同色
+  const turnoverC = pc(b[2]);
+
+  // 乖离5：当前收盘价远离 5 日均线的幅度 = (收盘 − MA5) / MA5 × 100%
+  // MA5 取该 bar 及前 4 根收盘均价，随光标逐 bar 动态计算
+  const win5 = bars.slice(Math.max(0, i - 4), i + 1);
+  const ma5 = win5.length ? win5.reduce((s, x) => s + x[2], 0) / win5.length : null;
+  const bias5 = ma5 ? ((b[2] - ma5) / ma5) * 100 : null;
+  const bias5Text = bias5 == null ? '—' : (bias5 > 0 ? '+' : '') + bias5.toFixed(2) + '%';
+  const bias5C = bias5 == null ? '#8a91a3' : bias5 >= 0 ? UP : DOWN;
 
   return {
     date: String(b[0]).replace(' ', ' '),
@@ -529,6 +543,9 @@ const panel = computed(() => {
     volRatio: vr ? vr.toFixed(2) : '—',
     vrC: vr ? (vr >= 1 ? UP : DOWN) : '#8a91a3',
     turnoverText,
+    turnoverC,
+    bias5Text,
+    bias5C,
   };
 });
 
