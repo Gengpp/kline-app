@@ -40,7 +40,7 @@
         <span class="hp-v" :style="{ color: panel.turnoverC }">{{ panel.turnoverText }}</span>
       </div>
       <div class="hp-row">
-        <span class="hp-k" title="乖离5 = (收盘价 − MA5) / MA5 × 100%，正值股价在5日线上方">离5线</span>
+        <span class="hp-k" :title="panel.bias5Tip">离5线</span>
         <span class="hp-v" :style="{ color: panel.bias5C }">{{ panel.bias5Text }}</span>
       </div>
       <div class="hp-foot">额为典型价估算；盘后量/额 本地未覆盖</div>
@@ -524,6 +524,10 @@ const panel = computed(() => {
   const bias5 = ma5 ? ((b[2] - ma5) / ma5) * 100 : null;
   const bias5Text = bias5 == null ? '—' : (bias5 > 0 ? '+' : '') + bias5.toFixed(2) + '%';
   const bias5C = bias5 == null ? '#8a91a3' : bias5 >= 0 ? UP : DOWN;
+  // 悬停提示：公式 + 该 bar 收盘/MA5 数值 + 强弱含义
+  const bias5Tip = ma5 && bias5 != null
+    ? `乖离5 = (收盘价 − MA5) / MA5 × 100%\n收盘 ${b[2].toFixed(prec)}　MA5 ${ma5.toFixed(prec)}\n差值 ${(b[2] - ma5) >= 0 ? '+' : ''}${(b[2] - ma5).toFixed(prec)}\n${bias5 > 0 ? '股价在5日线上方（偏强）' : bias5 < 0 ? '股价在5日线下方（偏弱）' : '股价贴合5日线'}`
+    : '乖离5 = (收盘价 − MA5) / MA5 × 100%（数据不足）';
 
   return {
     date: String(b[0]).replace(' ', ' '),
@@ -546,6 +550,7 @@ const panel = computed(() => {
     turnoverC,
     bias5Text,
     bias5C,
+    bias5Tip,
   };
 });
 

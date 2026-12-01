@@ -82,7 +82,7 @@
                 <dt>MA10</dt><dd class="num" :class="vs(quote.ma.ma10)">{{ fmtPx(quote.ma.ma10) }}</dd>
                 <dt>MA20</dt><dd class="num" :class="vs(quote.ma.ma20)">{{ fmtPx(quote.ma.ma20) }}</dd>
                 <dt>MA60</dt><dd class="num" :class="vs(quote.ma.ma60)">{{ fmtPx(quote.ma.ma60) }}</dd>
-                <dt>离5线</dt><dd class="num" :class="bias5Cls">{{ bias5Text }}</dd>
+                <dt>离5线</dt><dd class="num tip" :class="bias5Cls" :title="bias5Tip">{{ bias5Text }}</dd>
               </dl>
               <div class="hint-line">
                 现价{{ quote.ma.aboveMa20 ? '站上' : '跌破' }} MA20
@@ -225,6 +225,16 @@ const bias5Text = computed(() => {
 const bias5Cls = computed(() => {
   const v = bias5.value;
   return v == null ? 'flat' : v >= 0 ? 'up' : 'down';
+});
+/** 悬停提示：公式 + 具体收盘/MA5 数值 + 强弱含义 */
+const bias5Tip = computed(() => {
+  const close = props.quote?.last?.close;
+  const ma5 = props.quote?.ma?.ma5;
+  const v = bias5.value;
+  if (!ma5 || close == null || v == null) return '乖离5 = (收盘价 − MA5) / MA5 × 100%';
+  const diff = close - ma5;
+  const where = v > 0 ? '股价在5日线上方（偏强）' : v < 0 ? '股价在5日线下方（偏弱）' : '股价贴合5日线';
+  return `乖离5 = (收盘价 − MA5) / MA5 × 100%\n收盘 ${close}　MA5 ${ma5}\n差值 ${diff > 0 ? '+' : ''}${diff.toFixed(3)}\n${where}`;
 });
 
 const streakText = computed(() => {
@@ -621,6 +631,10 @@ async function copyCode() {
 
 .kv dd.flat {
   color: var(--muted);
+}
+
+.kv dd.tip {
+  cursor: help;
 }
 
 .hint-line {
