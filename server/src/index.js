@@ -7,12 +7,14 @@
  *   GET /api/intraday?code=&date=                当日分时
  *   GET /api/intraday/dates?code=                该标的可用的分时日期
  *   GET /api/quote?code=                         个股快照（侧边栏用，纯本地计算）
+ *   GET /api/float_shares?code=                  A股流通股本（换手率分母，腾讯源+缓存）
  *
  * 端口：PORT 环境变量，默认 8787
  */
 const http = require('http');
 const store = require('./store');
 const fq = require('./fq');
+const floatShares = require('./floatshares');
 
 const PORT = +(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -85,6 +87,15 @@ function handle(url, res) {
       total: all.length, start: bars[0] ? bars[0][0] : '', end: bars.length ? bars[bars.length - 1][0] : '',
       bars,
     });
+  }
+
+  // 流通股本（换手率分母）：A 股代码，腾讯行情源 + 24h 落盘缓存
+  if (p === '/api/float_shares') {
+    const id = (q.get('code') || '').trim();
+    if (!store.getIdSet().has(id)) return fail(res, `未知代码 ${id}`, 404);
+    return floatShares.floatShares(id)
+      .then((d) => send(res, d))
+      .catch((e) => fail(res, e.message || '流通股本获取失败', 502));
   }
 
   if (p === '/api/quote') {

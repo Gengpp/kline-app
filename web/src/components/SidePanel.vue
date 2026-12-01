@@ -130,6 +130,7 @@
                 <dt>5日均量</dt><dd class="num">{{ fmtVol(quote.vol.avg5) }}</dd>
                 <dt>20日均量</dt><dd class="num">{{ fmtVol(quote.vol.avg20) }}</dd>
                 <dt>量比</dt><dd class="num" :class="ratioCls">{{ quote.vol.ratio ?? '—' }}</dd>
+                <dt>今日换手</dt><dd class="num">{{ turnoverText }}</dd>
                 <dt>今日额</dt><dd class="num">{{ fmtAmt(quote.last.amount) }}</dd>
                 <dt>年化波动</dt><dd class="num">{{ pctText(quote.vol20, false) }}</dd>
                 <dt>连续</dt>
@@ -174,6 +175,8 @@ const props = defineProps({
   code: { type: String, default: '' },
   name: { type: String, default: '' },
   quote: { type: Object, default: null },
+  /** A 股流通股本（股）：用于计算今日换手率 */
+  floatShares: { type: Number, default: 0 },
   loading: { type: Boolean, default: false },
 });
 defineEmits(['refresh', 'open-intraday']);
@@ -197,6 +200,14 @@ const ratioCls = computed(() => {
   const r = props.quote?.vol?.ratio;
   if (r == null) return 'flat';
   return r >= 2 ? 'up' : r <= 0.6 ? 'down' : 'flat';
+});
+
+/** 今日换手率 = 当日成交量(股) ÷ 流通股本 × 100%（腾讯行情同口径） */
+const turnoverText = computed(() => {
+  const vol = props.quote?.last?.volume;
+  const shares = props.floatShares;
+  if (!shares || !vol) return '—';
+  return ((vol / shares) * 100).toFixed(2) + '%';
 });
 
 const streakText = computed(() => {

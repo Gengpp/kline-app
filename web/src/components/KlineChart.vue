@@ -36,8 +36,8 @@
       <div class="hp-row">
         <span class="hp-k">量比</span>
         <span class="hp-v" :style="{ color: panel.vrC }">{{ panel.volRatio }}</span>
-        <span class="hp-k" title="本地数据无流通股本，无法计算换手率">换手</span>
-        <span class="hp-v hp-na">—</span>
+        <span class="hp-k" title="换手率 = 当日成交量 ÷ 流通股本；历史日期按当前股本估算">换手</span>
+        <span class="hp-v">{{ panel.turnoverText }}</span>
       </div>
       <div class="hp-foot">额为典型价估算；盘后量/额 本地未覆盖</div>
     </div>
@@ -76,6 +76,8 @@ const props = defineProps({
   maParams: { type: Array, default: () => [5, 10, 20, 60] },
   /** MA1~MA5 均线颜色（可在指标菜单配置） */
   maColors: { type: Array, default: () => ['#f0b90b', '#4ea8ff', '#c084fc', '#26a69a', '#e6e8ee'] },
+  /** A 股流通股本（股）：有值时行情面板显示换手率 = 当日量 ÷ 股本 */
+  floatShares: { type: Number, default: 0 },
 });
 const emit = defineEmits(['pick-bar']);
 
@@ -504,6 +506,11 @@ const panel = computed(() => {
   const avg5 = prev5.length ? prev5.reduce((s, x) => s + x[5], 0) / prev5.length : null;
   const vr = avg5 ? b[5] / avg5 : null;
 
+  // 换手率：成交量（股）÷ 流通股本 × 100%；历史日期按当前股本估算
+  // 腾讯行情当日换手 = 1225542手×100 ÷ 7333124145 ≈ 1.67%，与此口径一致
+  const shares = props.floatShares;
+  const turnoverText = shares > 0 && b[5] > 0 ? ((b[5] / shares) * 100).toFixed(2) + '%' : '—';
+
   return {
     date: String(b[0]).replace(' ', ' '),
     open: b[1].toFixed(prec),
@@ -521,6 +528,7 @@ const panel = computed(() => {
     amountText: amountText(b[5], b[3], b[4], b[2]),
     volRatio: vr ? vr.toFixed(2) : '—',
     vrC: vr ? (vr >= 1 ? UP : DOWN) : '#8a91a3',
+    turnoverText,
   };
 });
 

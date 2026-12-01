@@ -131,6 +131,7 @@
         :dim-kline="dimKline"
         :ma-params="maParams"
         :ma-colors="maColors"
+        :float-shares="floatShares"
         @pick-bar="openIntraday"
       />
 
@@ -151,6 +152,7 @@
       :code="active ? active.id : ''"
       :name="active ? active.name : ''"
       :quote="quoteInfo"
+      :float-shares="floatShares"
       :loading="quoteLoading"
       @refresh="loadQuote"
       @open-intraday="openIntraday"
@@ -183,7 +185,7 @@ import KlineChart from './components/KlineChart.vue';
 import IntradayDialog from './components/IntradayDialog.vue';
 import MultiDayIntraday from './components/MultiDayIntraday.vue';
 import SidePanel from './components/SidePanel.vue';
-import { getIntradayDates, getKline, getKlineFq, getQuote, getWatchlist } from './api';
+import { getFloatShares, getIntradayDates, getKline, getKlineFq, getQuote, getWatchlist } from './api';
 
 const PERIODS = [
   { key: 'm5', label: '5分' },
@@ -316,6 +318,8 @@ const multiDlg = ref(false);
 const availDates = ref([]);
 const reqSeq = ref(0);
 const quoteInfo = ref(null);
+/** A 股流通股本（股）：换手率分母，切标的时按需拉取，非 A 股为 0 */
+const floatShares = ref(0);
 const quoteLoading = ref(false);
 const quoteSeq = ref(0);
 
@@ -400,8 +404,15 @@ watch(fq, () => {
 function onSelect(it) {
   active.value = it;
   quoteInfo.value = null;
+  floatShares.value = 0;
   availDates.value = [];
   loadQuote();
+  // 仅 A 股有流通股本；失败静默（面板显示 —，不影响看盘）
+  if (it.kind === 'ashare') {
+    getFloatShares(it.id)
+      .then((r) => { if (active.value && active.value.id === it.id) floatShares.value = r.shares || 0; })
+      .catch(() => {});
+  }
   getIntradayDates(it.id)
     .then((r) => { if (active.value && active.value.id === it.id) availDates.value = r.dates || []; })
     .catch(() => { availDates.value = []; });

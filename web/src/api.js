@@ -56,6 +56,9 @@ export const getIntradayDates = (code) =>
 /** 连续分时：所有有分时的交易日拼接（同花顺多日分时式） */
 export const getIntradayAll = (code) =>
   http.get('/api/intraday/all', { params: { code }, timeout: 30000 });
+/** 流通股本（换手率分母，仅A股；腾讯源+后端缓存） */
+export const getFloatShares = (code) =>
+  http.get('/api/float_shares', { params: { code }, timeout: 20000 });
 export const getQuote = (code) => http.get('/api/quote', { params: { code } });
 
 export { http };
