@@ -52,10 +52,36 @@
 
 <script>
 /**
- * 模块级缩放状态：K 线柱宽（缩放程度）跨「切标的 / 切周期 / 连续分时往返」保持。
- * 放在 <script setup> 之外，组件被 v-if 销毁重建时也不会丢失。
+ * 模块级 UI 状态：跨「切标的 / 切周期 / 连续分时往返」（组件 v-if 销毁重建）保持。
+ * - persistedBarSpace：K 线柱宽（缩放程度）
+ * - persistedPaneH：成交量 / MACD 副图高度（用户拖动分隔线调整后保持）
  */
 let persistedBarSpace = 0;
+
+/** 副图默认高度（比 klinecharts 默认明显加高，避免成交量/MACD 挤成一条缝） */
+const PANE_H_DEFAULT = { vol: 120, ind: 140 };
+const PANE_H_MIN = 70;
+const PANE_H_KEY = 'kl-app-pane-heights';
+function loadPaneHeights() {
+  try {
+    const v = JSON.parse(localStorage.getItem(PANE_H_KEY) || '{}');
+    const ok = (x) => Number.isFinite(x) && x >= PANE_H_MIN && x <= 420;
+    return {
+      vol: ok(v.vol) ? v.vol : PANE_H_DEFAULT.vol,
+      ind: ok(v.ind) ? v.ind : PANE_H_DEFAULT.ind,
+    };
+  } catch {
+    return { ...PANE_H_DEFAULT };
+  }
+}
+let persistedPaneH = loadPaneHeights();
+function savePaneHeights() {
+  try {
+    localStorage.setItem(PANE_H_KEY, JSON.stringify(persistedPaneH));
+  } catch {
+    /* 隐私模式 / 配额满时忽略 */
+  }
+}
 </script>
 
 <script setup>
@@ -451,7 +477,8 @@ const STYLES = {
     tickLine: { show: false, color: '#2b3142', size: 1, length: 3 },
     tickText: { show: true, color: AXIS_TEXT, size: 11, family: 'inherit', weight: 'normal' },
   },
-  separator: { size: 1, color: '#232838', fill: true, activeBackgroundColor: 'rgba(59,130,246,0.12)' },
+  // 分隔条加粗到 4px：既是可视分隔线，也是可拖动调整副图高度的热区（klinecharts dragEnabled 默认开启）
+  separator: { size: 4, color: '#2b3142', fill: true, activeBackgroundColor: 'rgba(59,130,246,0.28)' },
   crosshair: {
     horizontal: {
       line: { show: true, style: 'dashed', dashedValue: [3, 3], size: 1, color: '#4b5563' },
@@ -680,15 +707,35 @@ function applyMarks() {
   }
 }
 
-/** 副图固定高度，主图吃掉剩余空间；否则三块会被均分，MACD 挤成一条缝 */
+/**
+ * 副图高度：主图吃掉剩余空间，副图用持久化高度（拖动分隔线后保持）。
+ * dragEnabled 显式开启分隔线拖动（v10 默认为 true，写明以防版本差异）。
+ */
 function resizePanes() {
   if (!chart) return;
   try {
-    chart.setPaneOptions({ id: PANE_VOL, height: 86, minHeight: 60 });
-    chart.setPaneOptions({ id: PANE_IND, height: 96, minHeight: 60 });
+    chart.setPaneOptions({ id: PANE_VOL, height: persistedPaneH.vol, minHeight: PANE_H_MIN, dragEnabled: true });
+    chart.setPaneOptions({ id: PANE_IND, height: persistedPaneH.ind, minHeight: PANE_H_MIN, dragEnabled: true });
   } catch {
     /* 版本差异时忽略 */
   }
+}
+
+/** 分隔线拖动：读取两个副图当前高度并持久化，切指标/切标的/刷新后不丢失 */
+let paneSaveTimer = 0;
+function onPaneDrag() {
+  if (!chart) return;
+  try {
+    const v = chart.getPaneOptions(PANE_VOL);
+    const i = chart.getPaneOptions(PANE_IND);
+    if (v && Number.isFinite(v.height)) persistedPaneH.vol = Math.round(v.height);
+    if (i && Number.isFinite(i.height)) persistedPaneH.ind = Math.round(i.height);
+  } catch {
+    /* 忽略 */
+  }
+  // 拖动过程事件频繁，节流写 localStorage
+  clearTimeout(paneSaveTimer);
+  paneSaveTimer = window.setTimeout(savePaneHeights, 200);
 }
 
 function switchIndicator() {
@@ -863,6 +910,7 @@ onMounted(() => {
 
   buildPanes();
   chart.subscribeAction('onCrosshairChange', onCrosshair);
+  chart.subscribeAction('onPaneDrag', onPaneDrag);
   el.value.addEventListener('dblclick', onDomDblclick);
   // 鼠标移出图表：隐藏联动面板，不残留遮挡
   el.value.addEventListener('mouseleave', onChartLeave);
@@ -886,6 +934,7 @@ function onChartLeave() {
 }
 
 onBeforeUnmount(() => {
+  clearTimeout(paneSaveTimer);
   if (ro) {
     ro.disconnect();
     ro = null;
@@ -898,6 +947,7 @@ onBeforeUnmount(() => {
   if (chart) {
     try {
       chart.unsubscribeAction('onCrosshairChange', onCrosshair);
+      chart.unsubscribeAction('onPaneDrag', onPaneDrag);
     } catch {
       /* 忽略 */
     }
@@ -957,7 +1007,21 @@ watch(
 );
 
 /** 只读调试接口：当前柱宽（缩放程度），供自动化回归断言跨标的保持 */
-defineExpose({ getBarSpace: () => curBarSpace });
+defineExpose({
+  getBarSpace: () => curBarSpace,
+  /** 只读：当前副图高度状态（供回归断言默认高度 / 拖动持久化） */
+  getPaneHeights: () => {
+    const v = chart && chart.getPaneOptions(PANE_VOL);
+    const i = chart && chart.getPaneOptions(PANE_IND);
+    return {
+      persisted: { ...persistedPaneH },
+      actual: {
+        vol: v && Number.isFinite(v.height) ? v.height : null,
+        ind: i && Number.isFinite(i.height) ? i.height : null,
+      },
+    };
+  },
+});
 </script>
 
 <style scoped>
