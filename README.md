@@ -3,7 +3,7 @@
 量化 K 线看盘工具：本地数据管道（新浪/东财/腾讯源采集 + SQLite）+ Node/Express API + Vue3/klinecharts 前端。仓库：`git@github.com:Gengpp/kline-app.git`（main 分支）。
 
 - 使用说明与界面截图：`docs/K线看盘系统说明.md`
-- UI 回归测试：`bash tools/ui_test_kline.sh`（说明见 `docs/UI回归测试说明.md`，18 用例）
+- UI 回归测试：`bash tools/ui_test_kline.sh`（说明见 `docs/UI回归测试说明.md`，20 用例）
 - 项目约定：开发完一个任务直接 commit + push；UI 改动须真实浏览器实测后再交付
 
 ---
@@ -25,13 +25,16 @@
 | 6 | 主图指标全选/全部取消 | 菜单顶部快捷链接；全部取消即裸 K 线（带提示） | `352e820` | 复用 null/[] 语义 | 菜单操作实测 |
 | 7 | 双击看分时（单击不触发） | 双击 K 线弹出当日分时；单击不再误弹 | 本次 | 弃用 onCandleBarClick 手动计双击（库单击会多次触发该事件），只用容器原生 dblclick | 浏览器实测：单击不弹、双击弹 |
 | 8 | ↑/↓ 键盘切换个股 | 点选自选股后按上下键在可见列表中切换，跳过无数据标的、选中行滚入视野 | 本次 | StockList.vue 监听 window keydown；输入框聚焦/弹窗打开时不响应 | 回归用例 10/10 |
-| 9 | MA 均线颜色可配置 | 指标菜单 5 个色块对应 MA1~MA5 线色，改色后 MA 重建、图例文字变色，持久化 `maColors` | 本次 | createIndicator 传 indicator 级 styles.lines（像素级验证 MA5 白色生效） | 回归 11/13 全过 |
+| 9 | MA 均线颜色可配置 | 每条均线可单独设色（详见下方 #17：已改为独立入口、条数随 MA 参数联动） | 本次 | createIndicator 传 indicator 级 styles.lines；后续 #17 升级为动态条数 | 回归 11/13 全过 |
 | 10 | 复权切换（前复权/除权/后复权） | 仅 A 股日/周/月线显示下拉；前复权走本地主库，除权/后复权后端在线拉取+落盘缓存（4h TTL，失败回退旧缓存） | 本次 | 新增 `/api/kline_fq` + server/fq.js（主用腾讯、东财备用、自动代理 CONNECT 隧道）；顺手修复分时索引改读散文件目录 | 前复权 51.02 ↔ 后复权 1717.05，回归 13/13 全过 |
 | 11 | 少根数K线左对齐 | K 线总宽铺不满图表时从左缘开始铺（不再挤右侧留大片空白）；铺满时保持默认右对齐 | 本次 | fitVisible 里按数据量动态调 `setOffsetRightDistance`（默认 80px→撑大到剩余空间），每次加载重算 | 28 根裁剪实测最左蜡烛 x=0；回归 14/14 全过 |
-| 12 | 连续分时（多日拼接） | 复权下拉左侧按钮，把所有有分时的交易日拼成同花顺多日分时式弹窗：逐日红绿分段价格线+均价线+日分隔+日期刻度+量副图 | 本次 | 后端新增 `/api/intraday/all`（store.intradayAll 聚合全部日+每日昨收）；前端 MultiDayIntraday.vue（ECharts visualMap piecewise 逐日分段） | 15 日拼接渲染正常、tooltip 正常；回归 15/15 全过 |
+| 12 | 连续分时（多日拼接） | 按钮把所有有分时的交易日拼成同花顺多日分时式图表：逐日红绿分段价格线+均价线+日分隔+日期刻度+量副图（展示方式见下方 #18：已由弹窗改为内联） | 本次 | 后端新增 `/api/intraday/all`（store.intradayAll 聚合全部日+每日昨收）；前端 MultiDayIntraday.vue（ECharts visualMap piecewise 逐日分段） | 15 日拼接渲染正常、tooltip 正常；回归 15/15 全过 |
 | 13 | 换手率（联动面板+侧栏） | 联动面板逐 bar 显示换手率、侧栏「成交与波动」显示今日换手；数值按当日涨跌着色（涨红跌绿）与股价同步；非股票品种显示 `—` | 本次 | 后端 `server/floatshares.js` + `/api/float_shares`：腾讯行情流通股本（字段72）+ 24h 落盘缓存 + 代理隧道；前端 `成交量 ÷ 股本 × 100%`，与腾讯当日换手同口径 | 立讯 122.55 万手 ÷ 73.33 亿股 = 1.67%，面板反算一致；回归 17/17 全过 |
 | 14 | 乖离5（股价离5日线幅度） | 联动面板逐 bar、侧栏均线卡片各显示「离5线」=`(收盘−MA5)/MA5×100%`，随光标/行情动态计算、涨红跌绿 | 本次 | 纯前端计算：面板取该 bar 及前4根收盘均价，侧栏取 quote.ma.ma5；正值股价在5日线上方 | 立讯 51.02 vs MA5 48.518 → +5.16%，反算一致；回归 17/17 全过 |
 | 15 | ↑/↓ 上下文切换（切个股 / 缩放K线） | 点左侧自选股列表 → ↑/↓ 切个股；点 K 线图区域 → ↑/↓ 缩放（↑放大/↓缩小，柱宽 1.25 倍递进）。底部状态栏用彩色徽章显示当前上下文 | 本次 | App 维护 `keyContext`（list/chart），点列表 emit `focus-list`、点图表 emit `chart-focus`；两组件各监听 window keydown 但按 keyContext 互斥；KlineChart 用 `setBarSpace` 相对缩放并同步右距 | 浏览器实测：两种上下文各自生效、缩放 canvas 重绘且标的不变、状态栏提示正确；回归 18/18 全过 |
+| 16 | 坐标轴刻度文字高对比 | 右侧价格 Y 轴与底部时间 X 轴刻度由暗灰 `#787b86` 改为浅灰白 `#cdd2de`、字号 10→11，深色背景上清晰可读 | 本次 | KlineChart.vue 新增 `AXIS_TEXT` 常量，`STYLES.xAxis/yAxis.tickText` 统一取用 | 浏览器截图对比 + 像素扫描：独立价格轴 canvas 层亮像素 1861；回归 17/17（用例17） |
+| 17 | 均线颜色独立入口 + 动态条数 | 工具栏新增「均线颜色」按钮（小色点预览），弹层逐条显示 `MA{周期}` 与色块/色值；条数与 MA 参数一一对应（5,10,20,60,120,250 → 6 条），缺色循环补默认、旧配置自动兼容 | 本次 | App.vue 用 `fitMaColors()` 同步颜色数组与 `maParams`（localStorage 兼容旧 5 色）；KlineChart `mainCreate` 按 maParams 长度取色（原写死 `slice(0,5)`） | 浏览器实测：改 MA5 为洋红后画布出现洋红像素；颜色行 4→6 同步；回归 20/20 全过 |
+| 18 | 连续分时内联展示 | 点「连续分时」不再弹窗，主图区域直接切换为多日分时图；按钮变「返回K线」，标题栏含标的信息/交易日区间/区间涨跌，底部状态栏绿色徽章提示；切标的自动重载 | 本次 | MultiDayIntraday.vue 去掉 el-dialog 改内联 flex 容器（emit `close`）；App.vue 用 `continuousMode` 决定 KlineChart/MultiDayIntraday 的 v-if/v-else，分时模式方向键交还列表 | 浏览器实测：无弹窗、K线画布消失、返回恢复；回归 20/20 全过 |
 
 配套改动：
 
@@ -49,7 +52,7 @@
 | 4 | 盘中实时增量 | launchd 每 5 分钟拉分时 1m/5m；三层闸门（周末/时间窗 → 交易日联网 → 拉取）+ 仅分时 + 尾根覆盖；脚本 `tools/intraday_live.sh` + `tools/install_live_scheduler.sh` |
 | 5 | 尾根覆盖修正 | `tools/intraday_fetch.py --incr` 同时间戳覆盖最新一根，避免进行中 bar 污染当日 VWAP |
 | 6 | 数据整体备份 | `tools/backup_data.sh`：./data rsync 镜像到 `/Users/jackman/Gemini/A-Kline/data`，含文件数校验，已挂进两条自动化 |
-| 7 | UI 回归测试 | `tools/ui_test_kline.sh` + `tools/ui_test_kline.cjs`：18 用例（playwright + 系统 Chrome），截图落 `data/logs/ui_test/` |
+| 7 | UI 回归测试 | `tools/ui_test_kline.sh` + `tools/ui_test_kline.cjs`：20 用例（playwright + 系统 Chrome），截图落 `data/logs/ui_test/` |
 
 ## 三、其他完成项
 

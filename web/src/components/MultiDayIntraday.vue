@@ -1,28 +1,21 @@
 <template>
-  <el-dialog
-    v-model="visible"
-    :width="1180"
-    top="5vh"
-    destroy-on-close
-    class="multi-intraday-dialog"
-    :show-close="true"
-  >
-    <template #header>
-      <div class="head">
-        <span class="title">{{ name }}</span>
-        <span class="code num">{{ code }}</span>
-        <el-tag size="small" effect="dark" type="success">连续分时</el-tag>
-        <span v-if="data" class="num dim">{{ data.days.length }} 个交易日 · {{ data.days[0].date }} ~ {{ data.days[data.days.length - 1].date }}</span>
-        <span v-if="data" class="range" :class="totalUp ? 'up' : 'down'">
-          区间 {{ totalPct }}
-        </span>
-      </div>
-    </template>
+  <div class="multi-host">
+    <div class="head">
+      <span class="title">{{ name }}</span>
+      <span class="code num">{{ code }}</span>
+      <el-tag size="small" effect="dark" type="success">连续分时</el-tag>
+      <span v-if="data" class="num dim">{{ data.days.length }} 个交易日 · {{ data.days[0].date }} ~ {{ data.days[data.days.length - 1].date }}</span>
+      <span v-if="data" class="range" :class="totalUp ? 'up' : 'down'">
+        区间 {{ totalPct }}
+      </span>
+      <span class="spacer" />
+      <button class="back" title="返回 K 线图" @click="$emit('close')">返回K线</button>
+    </div>
 
     <div v-if="loading" class="state">加载全部分时…</div>
     <div v-else-if="err" class="state err">{{ err }}</div>
     <div v-else-if="data" ref="chartEl" class="chart"></div>
-  </el-dialog>
+  </div>
 </template>
 
 <script setup>
@@ -34,8 +27,9 @@
  * - 均价线（当日VWAP）逐日重置，黄色细线
  * - 底部成交量副图，逐分钟红/绿
  * - 横轴等距（交易分钟连续，午休不留空档），与同花顺多日分时一致
+ * 内嵌在主图区域展示（非弹窗）：外层用 v-if 切换本组件与 KlineChart。
  */
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import * as echarts from 'echarts';
 import { getIntradayAll } from '../api';
 import { fmtAmount, fmtVol } from '../utils/indicator';
@@ -46,16 +40,10 @@ const MUTED = '#787b86';
 const SEP = 'rgba(120,123,134,0.35)';
 
 const props = defineProps({
-  modelValue: Boolean,
   code: String,
   name: String,
 });
-const emit = defineEmits(['update:modelValue']);
-
-const visible = computed({
-  get: () => props.modelValue,
-  set: (v) => emit('update:modelValue'),
-});
+const emit = defineEmits(['close']);
 
 const data = ref(null);
 const loading = ref(false);
@@ -277,16 +265,9 @@ async function load() {
   }
 }
 
-watch(
-  () => props.modelValue,
-  (v) => {
-    if (v) load();
-    else {
-      if (ro) { ro.disconnect(); ro = null; }
-      if (chart) { chart.dispose(); chart = null; }
-    }
-  },
-);
+// 内嵌模式：挂载即加载；切换标的时重新拉该股的分时
+watch(() => props.code, load);
+onMounted(load);
 
 onBeforeUnmount(() => {
   if (ro) ro.disconnect();
@@ -295,12 +276,43 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.multi-host {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
 .head {
+  height: 40px;
+  flex: 0 0 40px;
   display: flex;
   align-items: center;
   gap: 10px;
+  padding: 0 16px;
   font-size: 14px;
-  flex-wrap: wrap;
+  white-space: nowrap;
+  overflow: hidden;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-2);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.back {
+  padding: 4px 10px;
+  font-size: 12px;
+  color: #9aa0b0;
+  background: #1b2130;
+  border: 1px solid #262d3d;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.back:hover {
+  color: #fff;
+  border-color: #3b82f6;
 }
 
 .title {
@@ -328,7 +340,8 @@ onBeforeUnmount(() => {
 .range.down { color: #22c55e; }
 
 .state {
-  min-height: 300px;
+  flex: 1;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -341,7 +354,8 @@ onBeforeUnmount(() => {
 }
 
 .chart {
+  flex: 1;
+  min-height: 0;
   width: 100%;
-  height: 560px;
 }
 </style>

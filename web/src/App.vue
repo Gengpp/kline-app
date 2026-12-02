@@ -44,10 +44,11 @@
         <div class="ind">
           <button
             class="pbtn"
-            title="把本地所有有分时的交易日拼成同花顺式多日分时"
-            @click="multiDlg = true"
+            :class="{ on: continuousMode }"
+            :title="continuousMode ? '返回 K 线图' : '在主图区域展示同花顺式多日连续分时'"
+            @click="toggleContinuous"
           >
-            连续分时
+            {{ continuousMode ? '返回K线' : '连续分时' }}
           </button>
           <el-select
             v-if="fqAvailable"
@@ -69,6 +70,22 @@
           >
             弱化K线
           </button>
+          <el-popover placement="bottom-start" :width="252" trigger="click" popper-class="ma-colors-pop">
+            <template #reference>
+              <button class="pbtn" title="分别设置每条均线颜色（随 MA 参数条数联动）">
+                <span class="ma-dots"><i v-for="(c, i) in maColors" :key="i" :style="{ background: c }" /></span>
+                均线颜色
+              </button>
+            </template>
+            <div class="ma-colors-body">
+              <div class="ma-colors-title">均线颜色（点色块修改，与 MA 参数一一对应）</div>
+              <div v-for="(c, i) in maColors" :key="i" class="ma-color-row">
+                <span class="ma-name num">MA{{ maParams[i] }}</span>
+                <input type="color" class="ma-color" :value="c" @input="setMaColor(i, $event.target.value)" />
+                <span class="ma-hex num">{{ c }}</span>
+              </div>
+            </div>
+          </el-popover>
           <el-popover placement="bottom-start" :width="190" trigger="click">
             <template #reference>
               <button class="pbtn" :class="{ on: mainInds.length > 0 }">
@@ -99,17 +116,6 @@
                   @keyup.enter="applyMaParams"
                 />
               </div>
-              <div class="ma-param" title="MA1~MA5 均线颜色（点击色块选择）">
-                <span class="ma-lbl">MA颜色</span>
-                <input
-                  v-for="(c, i) in maColors"
-                  :key="i"
-                  type="color"
-                  class="ma-color"
-                  :value="c"
-                  @input="setMaColor(i, $event.target.value)"
-                />
-              </div>
             </div>
           </el-popover>
           <span class="lbl">副图</span>
@@ -126,6 +132,7 @@
       </div>
 
       <KlineChart
+        v-if="!continuousMode"
         ref="chartRef"
         :data="kline"
         :main-inds="mainInds"
@@ -143,6 +150,12 @@
         @pick-bar="openIntraday"
         @chart-focus="keyContext = 'chart'"
       />
+      <MultiDayIntraday
+        v-else
+        :code="active ? active.id : ''"
+        :name="active ? active.name : ''"
+        @close="continuousMode = false"
+      />
 
       <footer class="statusbar">
         <span v-if="active && !active.periods.length" class="warn">
@@ -152,7 +165,10 @@
           {{ kline ? `共 ${kline.total} 根 · ${periodLabel}` : '—' }}
         </span>
         <span class="spacer" />
-        <span class="keyhint" :class="keyContext">
+        <span v-if="continuousMode" class="keyhint cont">
+          连续分时 <em>（多日拼接）</em>
+        </span>
+        <span v-else class="keyhint" :class="keyContext">
           <kbd>↑</kbd><kbd>↓</kbd>
           {{ keyContext === 'chart' ? '缩放K线' : '切换个股' }}
           <em>（点{{ keyContext === 'chart' ? '左侧列表' : 'K线图' }}切换）</em>
@@ -183,11 +199,6 @@
       :avail-dates="availDates"
     />
 
-    <MultiDayIntraday
-      v-model="multiDlg"
-      :code="active ? active.id : ''"
-      :name="active ? active.name : ''"
-    />
   </div>
 </template>
 
@@ -236,7 +247,7 @@ function loadIndChoice() {
         sub: typeof v.sub === 'string' && SUB_IND_LIST.includes(v.sub) ? v.sub : null,
         dim: v.dim === true,
         ma: Array.isArray(v.ma) && v.ma.length ? v.ma.filter((n) => Number.isInteger(n) && n >= 1 && n <= 500) : null,
-        maColors: Array.isArray(v.maColors) && v.maColors.length === 5 && v.maColors.every(hexOk) ? [...v.maColors] : null,
+        maColors: Array.isArray(v.maColors) && v.maColors.length && v.maColors.every(hexOk) ? [...v.maColors] : null,
         fq: ['0', '1', '2'].includes(v.fq) ? v.fq : null,
       };
     }
@@ -257,9 +268,13 @@ const MA_DEFAULT = [5, 10, 20, 60];
 const maParams = ref(saved.ma && saved.ma.length ? [...saved.ma] : [...MA_DEFAULT]);
 const maInput = ref(maParams.value.join(','));
 
-/** MA 均线颜色（MA1~MA5）：默认与全局指标线色一致，可在菜单里逐个改 */
-const MA_COLORS_DEFAULT = ['#f0b90b', '#4ea8ff', '#c084fc', '#26a69a', '#e6e8ee'];
-const maColors = ref(saved.maColors || [...MA_COLORS_DEFAULT]);
+/** 均线配色表：MA 参数条数可自定义，颜色按需取用，不够时循环补足 */
+const MA_COLORS_DEFAULT = ['#f0b90b', '#4ea8ff', '#c084fc', '#26a69a', '#e6e8ee', '#ff7a7a', '#5eead4', '#fbbf24'];
+/** 颜色与 MA 参数一一对应；旧配置（固定 5 色 / 条数不符）在此补齐或截断 */
+function fitMaColors(colors, params) {
+  return params.map((_, i) => (colors && colors[i]) || MA_COLORS_DEFAULT[i % MA_COLORS_DEFAULT.length]);
+}
+const maColors = ref(fitMaColors(saved.maColors, maParams.value));
 function setMaColor(i, color) {
   const arr = [...maColors.value];
   arr[i] = color;
@@ -288,6 +303,8 @@ function applyMaParams() {
     return;
   }
   maParams.value = arr;
+  // 均线条数变了：保留已配置的色，新增条用默认色，多余的去掉
+  maColors.value = fitMaColors(maColors.value, arr);
   maInput.value = arr.join(',');
 }
 
@@ -327,8 +344,13 @@ const loading = ref(false);
 const benchDate = ref('');
 const dlgOpen = ref(false);
 const dlgDate = ref('');
-/** 连续分时弹窗（多日拼接） */
-const multiDlg = ref(false);
+/** 连续分时：true 时主图区域直接切换为多日分时图（不再弹窗） */
+const continuousMode = ref(false);
+function toggleContinuous() {
+  continuousMode.value = !continuousMode.value;
+  // 分时图不是 klinecharts，方向键缩放无意义 → 交还给自选股切换
+  if (continuousMode.value) keyContext.value = 'list';
+}
 const availDates = ref([]);
 const reqSeq = ref(0);
 const quoteInfo = ref(null);
@@ -632,6 +654,21 @@ onMounted(async () => {
   border-color: #3b82f6;
 }
 
+/* 均线颜色按钮：小色点预览当前每条均线的颜色 */
+.ma-dots {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 5px;
+  vertical-align: -1px;
+}
+.ma-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: -1px;
+  border: 1px solid #1b2130;
+}
+
 .pbtn:disabled {
   opacity: 0.3;
   cursor: not-allowed;
@@ -699,6 +736,10 @@ onMounted(async () => {
   color: #d97706;
   background: rgba(217, 119, 6, 0.1);
 }
+.keyhint.cont {
+  color: #10b981;
+  background: rgba(16, 185, 129, 0.1);
+}
 .keyhint kbd {
   font-family: inherit;
   font-size: 10px;
@@ -716,6 +757,33 @@ onMounted(async () => {
 </style>
 
 <style>
+/* 均线颜色弹层（el-popover 默认挂 body 下，需全局样式） */
+.ma-colors-pop .ma-colors-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ma-colors-pop .ma-colors-title {
+  font-size: 11px;
+  color: #8a91a3;
+  margin-bottom: 2px;
+}
+.ma-colors-pop .ma-color-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #c9cedb;
+}
+.ma-colors-pop .ma-color-row .ma-name {
+  width: 54px;
+  flex: none;
+}
+.ma-colors-pop .ma-color-row .ma-hex {
+  color: #6b7280;
+  font-size: 11px;
+}
+
 /* 主图指标弹层（挂在 body 下，需全局样式） */
 .ind-menu {
   display: flex;

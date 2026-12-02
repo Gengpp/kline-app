@@ -90,6 +90,10 @@ const emit = defineEmits(['pick-bar', 'chart-focus']);
 const UP = '#ef4444';
 const DOWN = '#22c55e';
 const MUTED = '#787b86';
+/** 坐标轴刻度文字：深色背景上要比 MUTED 明显更亮，否则价格/日期数字看不清 */
+const AXIS_TEXT = '#cdd2de';
+/** MA 颜色不足时按顺序补色（用户自定义 MA 参数可超过默认 5 条） */
+const MA_FALLBACK = ['#f0b90b', '#4ea8ff', '#c084fc', '#26a69a', '#e6e8ee', '#ff7a7a', '#5eead4', '#fbbf24'];
 const GRID = 'rgba(58,65,85,0.45)';
 
 /** 弱化模式色：深色背景上约 15% 透明度——刚好隐约可见，均线立刻成为视觉主体 */
@@ -432,12 +436,12 @@ const STYLES = {
   xAxis: {
     axisLine: { show: true, color: '#2b3142', size: 1 },
     tickLine: { show: false, color: '#2b3142', size: 1, length: 3 },
-    tickText: { show: true, color: MUTED, size: 10, family: 'inherit', weight: 'normal' },
+    tickText: { show: true, color: AXIS_TEXT, size: 11, family: 'inherit', weight: 'normal' },
   },
   yAxis: {
     axisLine: { show: false, color: '#2b3142', size: 1 },
     tickLine: { show: false, color: '#2b3142', size: 1, length: 3 },
-    tickText: { show: true, color: MUTED, size: 10, family: 'inherit', weight: 'normal' },
+    tickText: { show: true, color: AXIS_TEXT, size: 11, family: 'inherit', weight: 'normal' },
   },
   separator: { size: 1, color: '#232838', fill: true, activeBackgroundColor: 'rgba(59,130,246,0.12)' },
   crosshair: {
@@ -595,14 +599,19 @@ function buildPanes() {
 }
 
 function mainCreate(name) {
-  // MA 用自定义周期参数 + 自定义颜色（默认 5/10/20/60；颜色 MA1~MA5 各自可配）；
+  // MA 用自定义周期参数 + 自定义颜色：每条均线一个颜色，条数与 MA 参数一致；
+  // 用户没配置到第 N 条时用 MA_FALLBACK 循环补色，避免多余均线退回全局默认色。
   // 其余指标用内置默认参数与全局线色
   const maStyles =
     name === 'MA'
       ? {
           calcParams: [...props.maParams],
           styles: {
-            lines: props.maColors.slice(0, 5).map((c) => ({ color: c, size: 1, style: 'solid' })),
+            lines: props.maParams.map((_, i) => ({
+              color: props.maColors[i] || MA_FALLBACK[i % MA_FALLBACK.length],
+              size: 1,
+              style: 'solid',
+            })),
           },
         }
       : {};
