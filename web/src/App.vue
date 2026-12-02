@@ -1,6 +1,12 @@
 <template>
   <div class="layout">
-    <StockList :items="items" :active-id="active ? active.id : ''" @select="onSelect" />
+    <StockList
+      :items="items"
+      :active-id="active ? active.id : ''"
+      :arrow-enabled="keyContext === 'list'"
+      @select="onSelect"
+      @focus-list="keyContext = 'list'"
+    />
 
     <main class="main">
       <header class="topbar">
@@ -120,6 +126,7 @@
       </div>
 
       <KlineChart
+        ref="chartRef"
         :data="kline"
         :main-inds="mainInds"
         :sub-ind="subInd"
@@ -132,7 +139,9 @@
         :ma-params="maParams"
         :ma-colors="maColors"
         :float-shares="floatShares"
+        :key-context="keyContext"
         @pick-bar="openIntraday"
+        @chart-focus="keyContext = 'chart'"
       />
 
       <footer class="statusbar">
@@ -143,6 +152,11 @@
           {{ kline ? `共 ${kline.total} 根 · ${periodLabel}` : '—' }}
         </span>
         <span class="spacer" />
+        <span class="keyhint" :class="keyContext">
+          <kbd>↑</kbd><kbd>↓</kbd>
+          {{ keyContext === 'chart' ? '缩放K线' : '切换个股' }}
+          <em>（点{{ keyContext === 'chart' ? '左侧列表' : 'K线图' }}切换）</em>
+        </span>
         <span class="lg"><i class="legend-dot" />浅蓝虚框 = 有本地分时，双击看当日分时</span>
         <span class="lg"><i class="legend-bar" />亮黄 = 涨停（仅日K）</span>
       </footer>
@@ -322,6 +336,12 @@ const quoteInfo = ref(null);
 const floatShares = ref(0);
 const quoteLoading = ref(false);
 const quoteSeq = ref(0);
+/**
+ * ↑/↓ 键盘上下文：点自选股列表 → 'list'（切个股）/ 点 K 线图 → 'chart'（缩放）。
+ * 两个组件都监听方向键，靠 keyContext 互斥，避免同时响应。
+ */
+const keyContext = ref('list');
+const chartRef = ref(null);
 
 const quote = computed(() => {
   if (!active.value) return { price: null, change: null, pct: null };
@@ -659,6 +679,39 @@ onMounted(async () => {
 .lg {
   display: inline-flex;
   align-items: center;
+}
+
+/* ↑/↓ 当前上下文提示（list=切个股 / chart=缩放K线） */
+.keyhint {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.keyhint.list {
+  color: #2563eb;
+  background: rgba(37, 99, 235, 0.09);
+}
+.keyhint.chart {
+  color: #d97706;
+  background: rgba(217, 119, 6, 0.1);
+}
+.keyhint kbd {
+  font-family: inherit;
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 3px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  opacity: 0.85;
+}
+.keyhint em {
+  font-style: normal;
+  font-weight: 400;
+  opacity: 0.7;
 }
 </style>
 

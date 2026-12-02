@@ -1,5 +1,5 @@
 <template>
-  <aside class="sidebar">
+  <aside class="sidebar" @mousedown="emit('focus-list')">
     <div class="side-head">
       <div class="title">
         自选股 <span class="count">{{ items.length }}</span>
@@ -97,8 +97,10 @@ import { pinyin } from 'pinyin-pro';
 const props = defineProps({
   items: { type: Array, default: () => [] },
   activeId: { type: String, default: '' },
+  /** ↑/↓ 是否归本组件处理（点 K 线图后由外层切到 false，方向键交给图表缩放） */
+  arrowEnabled: { type: Boolean, default: true },
 });
-const emit = defineEmits(['select']);
+const emit = defineEmits(['select', 'focus-list']);
 
 const keyword = ref('');
 const kind = ref('all');
@@ -338,6 +340,7 @@ function cls(it) {
  */
 function onKeydown(e) {
   if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+  if (!props.arrowEnabled) return; // 焦点在 K 线图：方向键交给图表缩放
   const t = e.target;
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
   if (document.querySelector('.el-dialog')) return; // 分时弹窗打开时不切换

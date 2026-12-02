@@ -1,5 +1,5 @@
 <template>
-  <div class="kline-wrap">
+  <div class="kline-wrap" @mousedown="onChartFocus">
     <div ref="el" class="chart" />
     <!-- 十字光标联动行情面板（同花顺式）：跟随光标偏移显示、不遮住正在查看的蜡烛，未悬停时隐藏 -->
     <div v-if="panel && !empty && crossPos" class="hover-panel" :style="panelStyle">
@@ -82,8 +82,10 @@ const props = defineProps({
   maColors: { type: Array, default: () => ['#f0b90b', '#4ea8ff', '#c084fc', '#26a69a', '#e6e8ee'] },
   /** A 股流通股本（股）：有值时行情面板显示换手率 = 当日量 ÷ 股本 */
   floatShares: { type: Number, default: 0 },
+  /** ↑/↓ 键盘上下文：'chart' 时方向键缩放 K 线，'list' 时方向键交给自选股切换 */
+  keyContext: { type: String, default: 'list' },
 });
-const emit = defineEmits(['pick-bar']);
+const emit = defineEmits(['pick-bar', 'chart-focus']);
 
 const UP = '#ef4444';
 const DOWN = '#22c55e';
@@ -680,22 +682,60 @@ function switchIndicator() {
 }
 
 const DEFAULT_OFFSET_RIGHT = 80; // klinecharts 默认右距：K 线贴右侧显示
+/** 当前柱宽（barSpace）：fitVisible 设定初始值，↑/↓ 在此基础上缩放 */
+let curBarSpace = 0;
 
-/** 让可见区域约等于 VISIBLE_BARS 根，避免 800 根挤在一起 */
+/**
+ * 应用柱宽并同步右距。scale=false（默认）直接设绝对值；K 线铺不满绘图区时左对齐。
+ * 缩放时沿用同一套右距逻辑，避免缩放后稀疏 K 线又挤到右边。
+ */
+function applyBarSpace(space) {
+  if (!chart || !el.value) return;
+  const s = Math.max(1, Math.min(40, space));
+  curBarSpace = s;
+  try {
+    chart.setBarSpace(s);
+    const w = el.value.clientWidth || 900;
+    const n = props.data && props.data.bars ? props.data.bars.length : 0;
+    const plotW = w - 64; // 扣除右侧价格轴
+    chart.setOffsetRightDistance(n * s < plotW ? Math.max(DEFAULT_OFFSET_RIGHT, plotW - n * s + 8) : DEFAULT_OFFSET_RIGHT);
+  } catch {
+    /* 版本差异时忽略，库会自行适配 */
+  }
+}
+
+/** 让可见区域约等于 VISIBLE_BARS 根，避免 800 根挤在一起（切标的/周期时重置缩放） */
 function fitVisible() {
   if (!chart || !el.value) return;
   const w = el.value.clientWidth || 900;
   const space = Math.max(2, Math.min(30, (w - 60) / VISIBLE_BARS));
-  try {
-    chart.setBarSpace(space);
-    // K 线根数少（总宽度铺不满绘图区）时改为左对齐：把「最后一根 → 右边缘」
-    // 的距离撑大，而不是让稀疏的 K 线挤在右边、左边留大片空白
-    const n = props.data && props.data.bars ? props.data.bars.length : 0;
-    const plotW = w - 64; // 扣除右侧价格轴
-    chart.setOffsetRightDistance(n * space < plotW ? Math.max(DEFAULT_OFFSET_RIGHT, plotW - n * space + 8) : DEFAULT_OFFSET_RIGHT);
-  } catch {
-    /* 版本差异时忽略，库会自行适配 */
-  }
+  applyBarSpace(space);
+}
+
+/**
+ * ↑/↓ 缩放：↑ 放大（柱更宽、可见根数更少）/ ↓ 缩小（柱更窄、可见更多根）。
+ * 相对当前柱宽按 1.25 倍递进，钳制在 [1,40]（与 barSpaceLimit 一致）。
+ */
+function zoomBy(dir) {
+  if (!chart || empty.value) return;
+  const factor = dir > 0 ? 1.25 : 1 / 1.25;
+  applyBarSpace(curBarSpace * factor);
+}
+
+/** 图表区域点击 → 通知外层把 ↑/↓ 上下文切到「缩放」 */
+function onChartFocus() {
+  emit('chart-focus');
+}
+
+/** 方向键缩放：仅在 keyContext==='chart' 时响应；输入框/弹窗聚焦时不响应 */
+function onZoomKeydown(e) {
+  if (props.keyContext !== 'chart') return;
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+  const t = e.target;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+  if (document.querySelector('.el-dialog')) return; // 分时弹窗打开时不缩放
+  e.preventDefault();
+  zoomBy(e.key === 'ArrowUp' ? 1 : -1);
 }
 
 function load() {
@@ -805,6 +845,7 @@ onMounted(() => {
   el.value.addEventListener('dblclick', onDomDblclick);
   // 鼠标移出图表：隐藏联动面板，不残留遮挡
   el.value.addEventListener('mouseleave', onChartLeave);
+  window.addEventListener('keydown', onZoomKeydown);
 
   ro = new ResizeObserver(() => {
     if (!chart) return;
@@ -832,6 +873,7 @@ onBeforeUnmount(() => {
     el.value.removeEventListener('dblclick', onDomDblclick);
     el.value.removeEventListener('mouseleave', onChartLeave);
   }
+  window.removeEventListener('keydown', onZoomKeydown);
   if (chart) {
     try {
       chart.unsubscribeAction('onCrosshairChange', onCrosshair);
