@@ -3,7 +3,7 @@
 量化 K 线看盘工具：本地数据管道（新浪/东财/腾讯源采集 + SQLite）+ Node/Express API + Vue3/klinecharts 前端。仓库：`git@github.com:Gengpp/kline-app.git`（main 分支）。
 
 - 使用说明与界面截图：`docs/K线看盘系统说明.md`
-- UI 回归测试：`bash tools/ui_test_kline.sh`（说明见 `docs/UI回归测试说明.md`，20 用例）
+- UI 回归测试：`bash tools/ui_test_kline.sh`（说明见 `docs/UI回归测试说明.md`，22 用例）
 - 项目约定：开发完一个任务直接 commit + push；UI 改动须真实浏览器实测后再交付
 
 ---
@@ -35,6 +35,8 @@
 | 16 | 坐标轴刻度文字高对比 | 右侧价格 Y 轴与底部时间 X 轴刻度由暗灰 `#787b86` 改为浅灰白 `#cdd2de`、字号 10→11，深色背景上清晰可读 | 本次 | KlineChart.vue 新增 `AXIS_TEXT` 常量，`STYLES.xAxis/yAxis.tickText` 统一取用 | 浏览器截图对比 + 像素扫描：独立价格轴 canvas 层亮像素 1861；回归 17/17（用例17） |
 | 17 | 均线颜色独立入口 + 动态条数 | 工具栏新增「均线颜色」按钮（小色点预览），弹层逐条显示 `MA{周期}` 与色块/色值；条数与 MA 参数一一对应（5,10,20,60,120,250 → 6 条），缺色循环补默认、旧配置自动兼容 | 本次 | App.vue 用 `fitMaColors()` 同步颜色数组与 `maParams`（localStorage 兼容旧 5 色）；KlineChart `mainCreate` 按 maParams 长度取色（原写死 `slice(0,5)`） | 浏览器实测：改 MA5 为洋红后画布出现洋红像素；颜色行 4→6 同步；回归 20/20 全过 |
 | 18 | 连续分时内联展示 | 点「连续分时」不再弹窗，主图区域直接切换为多日分时图；按钮变「返回K线」，标题栏含标的信息/交易日区间/区间涨跌，底部状态栏绿色徽章提示；切标的自动重载 | 本次 | MultiDayIntraday.vue 去掉 el-dialog 改内联 flex 容器（emit `close`）；App.vue 用 `continuousMode` 决定 KlineChart/MultiDayIntraday 的 v-if/v-else，分时模式方向键交还列表 | 浏览器实测：无弹窗、K线画布消失、返回恢复；回归 20/20 全过 |
+| 19 | 连续分时默认5日 + 拖动/缩放 | 连续分时默认只显示最近 5 个交易日（不足 5 日全显），标题栏蓝色「最近N日」徽章提示；鼠标滚轮缩放、左键拖动平移、Shift+滚轮横向滚动，底部有可拖动的概览滑块 | 本次 | MultiDayIntraday.vue 用 ECharts `dataZoom`（inside+slider，`filterMode:'none'` 保证 category 日期标签按原始索引映射），按 `bounds[total-5]` 定位起始窗口 | 浏览器实测：默认窗口 11-26~12-02（倒数第5日起点）、滚轮/拖动均改变窗口、3日数据全显；回归 22/22（用例19） |
+| 20 | K线缩放跨标的保持 | K线缩放到某程度后切换个股/周期不再重置回初始级别，保持当前柱宽；返回原标的仍保持。仅首次加载（无历史缩放）按默认可见根数 | 本次 | KlineChart.vue 把 `curBarSpace` 提升为模块级 `persistedBarSpace`（跨 v-if 销毁重建），`load()` 只在首次用 `fitVisible()`，之后一律 `applyBarSpace(curBarSpace)` | 浏览器实测：bs 10.083→缩放24.618，切启明星辰/切回均 24.618 不变；回归 22/22（用例20） |
 
 配套改动：
 
@@ -52,7 +54,7 @@
 | 4 | 盘中实时增量 | launchd 每 5 分钟拉分时 1m/5m；三层闸门（周末/时间窗 → 交易日联网 → 拉取）+ 仅分时 + 尾根覆盖；脚本 `tools/intraday_live.sh` + `tools/install_live_scheduler.sh` |
 | 5 | 尾根覆盖修正 | `tools/intraday_fetch.py --incr` 同时间戳覆盖最新一根，避免进行中 bar 污染当日 VWAP |
 | 6 | 数据整体备份 | `tools/backup_data.sh`：./data rsync 镜像到 `/Users/jackman/Gemini/A-Kline/data`，含文件数校验，已挂进两条自动化 |
-| 7 | UI 回归测试 | `tools/ui_test_kline.sh` + `tools/ui_test_kline.cjs`：20 用例（playwright + 系统 Chrome），截图落 `data/logs/ui_test/` |
+| 7 | UI 回归测试 | `tools/ui_test_kline.sh` + `tools/ui_test_kline.cjs`：22 用例（playwright + 系统 Chrome），截图落 `data/logs/ui_test/` |
 
 ## 三、其他完成项
 

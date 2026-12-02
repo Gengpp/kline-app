@@ -50,6 +50,14 @@
   </div>
 </template>
 
+<script>
+/**
+ * 模块级缩放状态：K 线柱宽（缩放程度）跨「切标的 / 切周期 / 连续分时往返」保持。
+ * 放在 <script setup> 之外，组件被 v-if 销毁重建时也不会丢失。
+ */
+let persistedBarSpace = 0;
+</script>
+
 <script setup>
 /**
  * K 线图：基于 klinecharts（v10）实现。
@@ -692,7 +700,7 @@ function switchIndicator() {
 
 const DEFAULT_OFFSET_RIGHT = 80; // klinecharts 默认右距：K 线贴右侧显示
 /** 当前柱宽（barSpace）：fitVisible 设定初始值，↑/↓ 在此基础上缩放 */
-let curBarSpace = 0;
+let curBarSpace = persistedBarSpace; // 延续上次的缩放程度，切标的/周期不归零
 
 /**
  * 应用柱宽并同步右距。scale=false（默认）直接设绝对值；K 线铺不满绘图区时左对齐。
@@ -702,6 +710,7 @@ function applyBarSpace(space) {
   if (!chart || !el.value) return;
   const s = Math.max(1, Math.min(40, space));
   curBarSpace = s;
+  persistedBarSpace = s;
   try {
     chart.setBarSpace(s);
     const w = el.value.clientWidth || 900;
@@ -713,7 +722,7 @@ function applyBarSpace(space) {
   }
 }
 
-/** 让可见区域约等于 VISIBLE_BARS 根，避免 800 根挤在一起（切标的/周期时重置缩放） */
+/** 让可见区域约等于 VISIBLE_BARS 根，避免 800 根挤在一起（仅首次加载、无历史缩放时用） */
 function fitVisible() {
   if (!chart || !el.value) return;
   const w = el.value.clientWidth || 900;
@@ -765,7 +774,10 @@ function load() {
       else callback([], false);
     },
   });
-  fitVisible();
+  // 缩放程度保持：已缩放过（curBarSpace>0）则沿用当前柱宽，不重置回默认可见根数；
+  // 仅首次加载（无历史缩放）时按 VISIBLE_BARS 计算初始柱宽。
+  if (curBarSpace > 0) applyBarSpace(curBarSpace);
+  else fitVisible();
   applyMarks();
   applyLimitFlags();
 }
@@ -943,6 +955,9 @@ watch(
   () => [props.stockCode, props.stockKind, props.stockName],
   () => nextTick(applyLimitFlags),
 );
+
+/** 只读调试接口：当前柱宽（缩放程度），供自动化回归断言跨标的保持 */
+defineExpose({ getBarSpace: () => curBarSpace });
 </script>
 
 <style scoped>

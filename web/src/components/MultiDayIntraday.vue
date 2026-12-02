@@ -5,6 +5,11 @@
       <span class="code num">{{ code }}</span>
       <el-tag size="small" effect="dark" type="success">连续分时</el-tag>
       <span v-if="data" class="num dim">{{ data.days.length }} 个交易日 · {{ data.days[0].date }} ~ {{ data.days[data.days.length - 1].date }}</span>
+      <span
+        v-if="data"
+        class="zoom-hint"
+        title="默认显示最近 5 个交易日；鼠标拖动平移、滚轮缩放、Shift+滚轮横向滚动，底部滑块可拖动/缩放"
+      >最近{{ Math.min(5, data.days.length) }}日 · 拖动/滚轮缩放</span>
       <span v-if="data" class="range" :class="totalUp ? 'up' : 'down'">
         区间 {{ totalPct }}
       </span>
@@ -51,6 +56,8 @@ const err = ref('');
 const chartEl = ref(null);
 let chart = null;
 let ro = null;
+let lastBounds = [];   // 各交易日起始索引（调试接口用）
+let lastLen = 0;       // 拼接后总点数（调试接口用）
 
 /** 区间涨跌：最后一日收盘 vs 首日昨收 */
 const totalChg = computed(() => {
@@ -146,6 +153,13 @@ function render() {
   chart = echarts.init(chartEl.value);
 
   const ds = buildDataset(d.days);
+  lastBounds = ds.bounds;
+  lastLen = ds.prices.length;
+
+  // 默认只显示最近 5 个交易日（不足 5 日则显示全部）：用 dataZoom 的索引窗口实现
+  const recentN = Math.min(5, d.days.length);
+  const startIdx = ds.bounds[d.days.length - recentN]; // 最近 N 日中第一日的起始索引
+  const endIdx = ds.prices.length - 1;
 
   chart.setOption({
     animation: false,
@@ -166,6 +180,43 @@ function render() {
       },
     },
     axisPointer: { link: [{ xAxisIndex: 'all' }], label: { backgroundColor: '#3a4155', fontSize: 10 } },
+    // 交互：inside 支持拖动平移 + 滚轮缩放 + Shift+滚轮横向滚动；slider 提供可拖拽的概览条
+    dataZoom: [
+      {
+        type: 'inside',
+        xAxisIndex: [0, 1],
+        filterMode: 'none', // 不重排数据：category label 用原始索引，dateAt 映射才正确
+        startValue: startIdx,
+        endValue: endIdx,
+        zoomOnMouseWheel: true,
+        moveOnMouseMove: true,
+        moveOnMouseWheel: 'shift',
+      },
+      {
+        type: 'slider',
+        xAxisIndex: [0, 1],
+        filterMode: 'none',
+        startValue: startIdx,
+        endValue: endIdx,
+        bottom: 2,
+        height: 18,
+        brushSelect: false,
+        borderColor: '#2b3142',
+        backgroundColor: 'rgba(22,26,36,0.85)',
+        fillerColor: 'rgba(59,130,246,0.18)',
+        handleStyle: { color: '#3b82f6', borderColor: '#3b82f6' },
+        moveHandleStyle: { color: '#3b82f6' },
+        dataBackground: {
+          lineStyle: { color: '#4b5563', width: 1 },
+          areaStyle: { color: 'rgba(75,85,99,0.35)' },
+        },
+        selectedDataBackground: {
+          lineStyle: { color: '#3b82f6', width: 1 },
+          areaStyle: { color: 'rgba(59,130,246,0.25)' },
+        },
+        textStyle: { color: '#8a91a3', fontSize: 10 },
+      },
+    ],
     grid: [
       { left: 56, right: 18, top: 18, height: '60%' },
       { left: 56, right: 18, top: '76%', height: '18%' },
@@ -273,6 +324,31 @@ onBeforeUnmount(() => {
   if (ro) ro.disconnect();
   if (chart) chart.dispose();
 });
+
+/** 只读调试接口：当前 dataZoom 窗口，供自动化回归断言默认最近5日与交互 */
+defineExpose({
+  getZoomWindow: () => {
+    const dz = chart && chart.getOption() && chart.getOption().dataZoom;
+    if (!dz || !dz.length) return null;
+    const z = dz[0];
+    return {
+      start: z.start, end: z.end, startValue: z.startValue, endValue: z.endValue,
+      total: data.value ? data.value.days.length : 0,
+      bounds: [...lastBounds], len: lastLen,
+      visibleDates: (() => {
+        const days = data.value ? data.value.days : [];
+        const dateOf = (idx) => {
+          let date = days.length ? days[0].date : '';
+          for (let i = lastBounds.length - 1; i >= 0; i--) {
+            if (idx >= lastBounds[i]) { date = days[i].date; break; }
+          }
+          return date.slice(5);
+        };
+        return `${dateOf(z.startValue)} ~ ${dateOf(z.endValue)}`;
+      })(),
+    };
+  },
+});
 </script>
 
 <style scoped>
@@ -299,6 +375,16 @@ onBeforeUnmount(() => {
 
 .spacer {
   flex: 1;
+}
+
+.zoom-hint {
+  font-size: 11px;
+  color: #7dd3fc;
+  padding: 2px 7px;
+  border: 1px solid rgba(125, 211, 252, 0.3);
+  border-radius: 3px;
+  cursor: help;
+  white-space: nowrap;
 }
 
 .back {
