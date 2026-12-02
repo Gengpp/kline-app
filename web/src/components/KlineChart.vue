@@ -118,6 +118,8 @@ const props = defineProps({
   floatShares: { type: Number, default: 0 },
   /** ↑/↓ 键盘上下文：'chart' 时方向键缩放 K 线，'list' 时方向键交给自选股切换 */
   keyContext: { type: String, default: 'list' },
+  /** 副图背景色：{ vol: '#xxx', ind: '#xxx' }，空字符串 = 默认（不覆盖） */
+  paneColors: { type: Object, default: () => ({ vol: '', ind: '' }) },
 });
 const emit = defineEmits(['pick-bar', 'chart-focus']);
 
@@ -721,10 +723,28 @@ function resizePanes() {
   }
 }
 
+/**
+ * 副图背景色：成交量 / MACD 各自可配，空字符串 = 默认背景。
+ * klinecharts 没有按 pane 配背景的 API，但 pane 容器 DIV 在透明 canvas 之下，
+ * 直接设置容器背景色即可透出（坐标轴是独立 canvas 层，不受影响）。
+ */
+function applyPaneColors() {
+  if (!chart) return;
+  const set = (paneId, color) => {
+    try {
+      const dom = chart.getDom(paneId);
+      if (dom) dom.style.backgroundColor = color || '';
+    } catch {
+      /* 忽略 */
+    }
+  };
+  set(PANE_VOL, props.paneColors && props.paneColors.vol);
+  set(PANE_IND, props.paneColors && props.paneColors.ind);
+}
+
 /** 分隔线拖动：读取两个副图当前高度并持久化，切指标/切标的/刷新后不丢失 */
 let paneSaveTimer = 0;
-function onPaneDrag() {
-  if (!chart) return;
+function onPaneDrag() {  if (!chart) return;
   try {
     const v = chart.getPaneOptions(PANE_VOL);
     const i = chart.getPaneOptions(PANE_IND);
@@ -779,12 +799,104 @@ function fitVisible() {
 
 /**
  * ↑/↓ 缩放：↑ 放大（柱更宽、可见根数更少）/ ↓ 缩小（柱更窄、可见更多根）。
- * 相对当前柱宽按 1.25 倍递进，钳制在 [1,40]（与 barSpaceLimit 一致）。
+ * 以「鼠标悬停 / 键盘选中的柱」为锚点（zoomAtDataIndex），缩放前后锚点柱屏幕位置不变，
+ * 选中柱不会因缩放跳动；缩放后把十字光标与悬浮面板重新定位回锚点柱，数据同步。
  */
 function zoomBy(dir) {
   if (!chart || empty.value) return;
-  const factor = dir > 0 ? 1.25 : 1 / 1.25;
-  applyBarSpace(curBarSpace * factor);
+  const n = tsList.length;
+  // 锚点：优先当前悬停/选中柱；从未交互过时用可见区中点
+  let anchor = hoverIdx.value;
+  if (anchor == null || anchor < 0 || anchor >= n) {
+    const vr = chart.getVisibleRange();
+    anchor = Math.floor((vr.from + vr.to) / 2);
+  }
+  const target = Math.max(1, Math.min(40, curBarSpace * (dir > 0 ? 1.25 : 1 / 1.25)));
+  const scale = target / curBarSpace;
+  if (!Number.isFinite(scale) || Math.abs(scale - 1) < 1e-6) return;
+  try {
+    chart.zoomAtDataIndex(scale, anchor);
+  } catch {
+    /* 版本差异时退回无锚点缩放 */
+    applyBarSpace(target);
+    return;
+  }
+  // 读回实际柱宽（受 barSpaceLimit 钳制），保持跨标的缩放状态
+  const bs = chart.getBarSpace().bar;
+  if (Number.isFinite(bs) && bs > 0) {
+    curBarSpace = bs;
+    persistedBarSpace = bs;
+  }
+  // 十字光标与悬浮面板同步回锚点柱
+  selectBar(anchor);
+}
+
+/** 把十字光标 / 悬浮面板定位到第 idx 根（键盘左右、右键、缩放锚点共用） */
+function selectBar(idx) {
+  if (!chart || !el.value || empty.value) return;
+  const n = tsList.length;
+  const i = Math.min(Math.max(0, idx), n - 1);
+  // 目标柱超出可见区时自动滚入视野（边界留 1 根余量）
+  const vr = chart.getVisibleRange();
+  if (i < vr.from + 1 || i > vr.to - 1) {
+    try { chart.scrollToDataIndex(i, 120); } catch { /* 忽略 */ }
+  }
+  let x = null;
+  try {
+    const pt = chart.convertToPixel([{ dataIndex: i, value: 0 }], { paneId: PANE_MAIN });
+    const p = Array.isArray(pt) ? pt[0] : pt;
+    if (p && Number.isFinite(p.x)) x = p.x;
+  } catch {
+    x = null;
+  }
+  if (x == null) return;
+  // y 取主图 pane 纵向中部（相对 chart 根容器，与 onCrosshair payload 同一坐标系）
+  let y = 200;
+  try {
+    const mainDom = chart.getDom(PANE_MAIN);
+    if (mainDom && el.value) {
+      const r = mainDom.getBoundingClientRect();
+      const root = el.value.getBoundingClientRect();
+      y = r.top - root.top + r.height / 2;
+    }
+  } catch {
+    /* 用默认 y */
+  }
+  // 程序化移动十字光标（内部 notExecuteAction:true，不会再触发订阅回调，故手动同步面板）
+  try { chart.executeAction('onCrosshairChange', { x, y, paneId: PANE_MAIN }); } catch { /* 忽略 */ }
+  hoverIdx.value = i;
+  crossPos.value = { x, y };
+}
+
+/** ←/→ 逐根切换选中柱：从当前悬停/选中柱出发，±1 并钳制在数据范围 */
+function stepSelection(delta) {
+  if (!chart || empty.value) return;
+  const n = tsList.length;
+  const cur = hoverIdx.value != null ? hoverIdx.value : n - 1;
+  const next = Math.min(n - 1, Math.max(0, cur + delta));
+  if (next === cur && delta > 0) return; // 已在最后一根，右侧无相邻柱
+  selectBar(next);
+}
+
+/** 右键点击：选中右键位置的柱，再切到它的右侧相邻一根，悬浮面板同步 */
+function onContextMenu(e) {
+  e.preventDefault();
+  if (!chart || empty.value || !el.value) return;
+  const rect = el.value.getBoundingClientRect();
+  let cur = -1;
+  try {
+    const pt = chart.convertFromPixel([{ x: e.clientX - rect.left, y: e.clientY - rect.top }], { paneId: PANE_MAIN });
+    const p = Array.isArray(pt) ? pt[0] : pt;
+    if (p) {
+      if (Number.isFinite(p.dataIndex)) cur = p.dataIndex;
+      else if (p.kLineData && Number.isFinite(p.kLineData.timestamp)) cur = idxOfTimestamp(p.kLineData.timestamp);
+    }
+  } catch {
+    cur = -1;
+  }
+  if (cur < 0) cur = hoverIdx.value != null ? hoverIdx.value : tsList.length - 1;
+  const next = Math.min(tsList.length - 1, Math.max(0, cur + 1));
+  selectBar(next);
 }
 
 /** 图表区域点击 → 通知外层把 ↑/↓ 上下文切到「缩放」 */
@@ -792,15 +904,19 @@ function onChartFocus() {
   emit('chart-focus');
 }
 
-/** 方向键缩放：仅在 keyContext==='chart' 时响应；输入框/弹窗聚焦时不响应 */
+/** 方向键：↑/↓ 锚点缩放，←/→ 逐根切换选中柱；仅 keyContext==='chart' 时响应 */
 function onZoomKeydown(e) {
   if (props.keyContext !== 'chart') return;
-  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
   const t = e.target;
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-  if (document.querySelector('.el-dialog')) return; // 分时弹窗打开时不缩放
+  if (document.querySelector('.el-dialog')) return; // 分时弹窗打开时不响应
+  const k = e.key;
+  if (k !== 'ArrowUp' && k !== 'ArrowDown' && k !== 'ArrowLeft' && k !== 'ArrowRight') return;
   e.preventDefault();
-  zoomBy(e.key === 'ArrowUp' ? 1 : -1);
+  if (k === 'ArrowUp') zoomBy(1);
+  else if (k === 'ArrowDown') zoomBy(-1);
+  else if (k === 'ArrowLeft') stepSelection(-1);
+  else if (k === 'ArrowRight') stepSelection(1);
 }
 
 function load() {
@@ -909,9 +1025,12 @@ onMounted(() => {
   });
 
   buildPanes();
+  applyPaneColors();
   chart.subscribeAction('onCrosshairChange', onCrosshair);
   chart.subscribeAction('onPaneDrag', onPaneDrag);
   el.value.addEventListener('dblclick', onDomDblclick);
+  // 右键：选中柱右移一根（阻止浏览器默认菜单）
+  el.value.addEventListener('contextmenu', onContextMenu);
   // 鼠标移出图表：隐藏联动面板，不残留遮挡
   el.value.addEventListener('mouseleave', onChartLeave);
   window.addEventListener('keydown', onZoomKeydown);
@@ -941,6 +1060,7 @@ onBeforeUnmount(() => {
   }
   if (el.value) {
     el.value.removeEventListener('dblclick', onDomDblclick);
+    el.value.removeEventListener('contextmenu', onContextMenu);
     el.value.removeEventListener('mouseleave', onChartLeave);
   }
   window.removeEventListener('keydown', onZoomKeydown);
@@ -990,6 +1110,11 @@ watch(
   () => props.maColors,
   () => nextTick(rebuildMa),
 );
+watch(
+  () => props.paneColors,
+  () => nextTick(applyPaneColors),
+  { deep: true },
+);
 
 /** MA 参数变更：移除重建该指标（calcParams 不支持原地更新），图例标签随之变为 MA55/MA233 等 */
 function rebuildMa() {
@@ -1009,6 +1134,16 @@ watch(
 /** 只读调试接口：当前柱宽（缩放程度），供自动化回归断言跨标的保持 */
 defineExpose({
   getBarSpace: () => curBarSpace,
+  /** 只读：当前选中/悬停柱索引（供回归断言 ←/→ 与右键切换） */
+  getFocusBar: () => hoverIdx.value,
+  /** 只读：副图背景色（供回归断言） */
+  getPaneBg: () => {
+    const bg = (id) => {
+      const dom = chart && chart.getDom(id);
+      return dom ? dom.style.backgroundColor || '' : null;
+    };
+    return { vol: bg(PANE_VOL), ind: bg(PANE_IND) };
+  },
   /** 只读：当前副图高度状态（供回归断言默认高度 / 拖动持久化） */
   getPaneHeights: () => {
     const v = chart && chart.getPaneOptions(PANE_VOL);

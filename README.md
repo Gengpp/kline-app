@@ -3,7 +3,7 @@
 量化 K 线看盘工具：本地数据管道（新浪/东财/腾讯源采集 + SQLite）+ Node/Express API + Vue3/klinecharts 前端。仓库：`git@github.com:Gengpp/kline-app.git`（main 分支）。
 
 - 使用说明与界面截图：`docs/K线看盘系统说明.md`
-- UI 回归测试：`bash tools/ui_test_kline.sh`（说明见 `docs/UI回归测试说明.md`，24 用例）
+- UI 回归测试：`bash tools/ui_test_kline.sh`（说明见 `docs/UI回归测试说明.md`，26 用例）
 - 项目约定：开发完一个任务直接 commit + push；UI 改动须真实浏览器实测后再交付
 
 ---
@@ -38,6 +38,8 @@
 | 19 | 连续分时默认5日 + 拖动/缩放 | 连续分时默认只显示最近 5 个交易日（不足 5 日全显），标题栏蓝色「最近N日」徽章提示；鼠标滚轮缩放、左键拖动平移、Shift+滚轮横向滚动，底部有可拖动的概览滑块 | 本次 | MultiDayIntraday.vue 用 ECharts `dataZoom`（inside+slider，`filterMode:'none'` 保证 category 日期标签按原始索引映射），按 `bounds[total-5]` 定位起始窗口 | 浏览器实测：默认窗口 11-26~12-02（倒数第5日起点）、滚轮/拖动均改变窗口、3日数据全显；回归 22/22（用例19） |
 | 20 | K线缩放跨标的保持 | K线缩放到某程度后切换个股/周期不再重置回初始级别，保持当前柱宽；返回原标的仍保持。仅首次加载（无历史缩放）按默认可见根数 | 本次 | KlineChart.vue 把 `curBarSpace` 提升为模块级 `persistedBarSpace`（跨 v-if 销毁重建），`load()` 只在首次用 `fitVisible()`，之后一律 `applyBarSpace(curBarSpace)` | 浏览器实测：bs 10.083→缩放24.618，切启明星辰/切回均 24.618 不变；回归 22/22（用例20） |
 | 21 | 副图高度加大 + 拖动分隔条 | 成交量/MACD 副图默认高度 86/96px → 120/140px（不再过矮）；分隔条加粗到 4px 可鼠标拖动实时改变两副图高度，主图自适应吃掉剩余空间；高度持久化到 `localStorage["kl-app-pane-heights"]`，刷新/切标的/切副图指标均保持 | 本次 | KlineChart.vue 模块级 `persistedPaneH` + `onPaneDrag` 订阅 klinecharts v10 原生 `onPaneDrag`（`setPaneOptions` 显式 `dragEnabled`）；`resizePanes()` 用持久化值，minHeight 70 保护主图 | 浏览器实测：默认 120/140、拖动 VOL 120→155、ls 落盘、刷新与切 KDJ 均 155/140；回归 24/24（用例21/22） |
+| 22 | 键盘逐根切柱 + 右键右移 + 锚点缩放 | 点击 K 线图后：↑/↓ 缩放、←/→ 逐根切换选中柱（越界自动滚入视野、钳制数据范围）；右键点击 → 选中柱右移一根；悬浮面板数据始终跟随选中柱；↑/↓ 缩放以悬停/选中柱为锚点（`zoomAtDataIndex`），缩放前后选中柱屏幕位置不变、面板不跳动 | 本次 | KlineChart.vue：`selectBar()` 用 `convertToPixel` 定位 + `executeAction('onCrosshairChange')` 移十字光标（内部 `notExecuteAction:true` 不回调，手动同步 hoverIdx/crossPos）；`zoomBy` 改用 `zoomAtDataIndex` 并读回实际柱宽持久化；容器 `contextmenu` preventDefault 后右移一根 | 浏览器实测：←/→ 755→754→755 逐根精确、右键 755→756、缩放 bs 8.07→10.08 面板 x=815 不变、← 连按 800 次到第 0 根；回归 26/26（用例23） |
+| 23 | 副图背景色分别配置 | 成交量区 / MACD 区各自可设背景色（工具栏「副图配色」弹层，色块+色值），持久化 `localStorage["kl-app-pane-colors"]`，刷新保持；一键恢复默认 | 本次 | klinecharts 无按 pane 配背景的 API，但 pane 容器 DIV 在透明 canvas 之下 → `chart.getDom(paneId).style.backgroundColor` 直接生效（坐标轴为独立 canvas 层不受影响）；App.vue `paneColors` + `setPaneColor/resetPaneColors` | 浏览器实测：vol=#16324a/ind=#2e1a3e 生效+落盘+刷新保持+恢复默认为空；回归 26/26（用例24） |
 
 配套改动：
 
@@ -55,7 +57,7 @@
 | 4 | 盘中实时增量 | launchd 每 5 分钟拉分时 1m/5m；三层闸门（周末/时间窗 → 交易日联网 → 拉取）+ 仅分时 + 尾根覆盖；脚本 `tools/intraday_live.sh` + `tools/install_live_scheduler.sh` |
 | 5 | 尾根覆盖修正 | `tools/intraday_fetch.py --incr` 同时间戳覆盖最新一根，避免进行中 bar 污染当日 VWAP |
 | 6 | 数据整体备份 | `tools/backup_data.sh`：./data rsync 镜像到 `/Users/jackman/Gemini/A-Kline/data`，含文件数校验，已挂进两条自动化 |
-| 7 | UI 回归测试 | `tools/ui_test_kline.sh` + `tools/ui_test_kline.cjs`：24 用例（playwright + 系统 Chrome），截图落 `data/logs/ui_test/` |
+| 7 | UI 回归测试 | `tools/ui_test_kline.sh` + `tools/ui_test_kline.cjs`：26 用例（playwright + 系统 Chrome），截图落 `data/logs/ui_test/` |
 
 ## 三、其他完成项
 
