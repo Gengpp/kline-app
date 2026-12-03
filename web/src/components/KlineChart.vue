@@ -432,9 +432,9 @@ function buildStyles(theme) {
       },
       priceMark: {
         show: true,
-        // 当前窗口最高 / 最低：最红、最绿（弱化 K 线模式下也不淡化）
-        high: { show: true, color: p.highLabel, textSize: 12, textFamily: 'inherit', textWeight: 'bold' },
-        low: { show: true, color: p.lowLabel, textSize: 12, textFamily: 'inherit', textWeight: 'bold' },
+        // 当前窗口最高 / 最低：最红、最绿（弱化 K 线模式下也不淡化），16px 加粗保证清晰可读
+        high: { show: true, color: p.highLabel, textSize: 16, textFamily: 'inherit', textWeight: 'bold' },
+        low: { show: true, color: p.lowLabel, textSize: 16, textFamily: 'inherit', textWeight: 'bold' },
         last: {
           show: true,
           upColor: p.up,
@@ -1282,6 +1282,8 @@ defineExpose({
       low: pm.low && pm.low.color,
       highWeight: pm.high && pm.high.textWeight,
       lowWeight: pm.low && pm.low.textWeight,
+      highSize: pm.high && pm.high.textSize,
+      lowSize: pm.low && pm.low.textSize,
     } : null;
   },
   /** 只读：筹码峰最近一次计算结果（供回归断言绘制与统计） */
