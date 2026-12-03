@@ -32,6 +32,20 @@
           <label class="autoref" title="交易时段每 30 秒自动刷新侧栏价格与个股快照">
             <input v-model="autoRefresh" type="checkbox" />自动刷新
           </label>
+          <button
+            class="theme-btn"
+            :title="theme === 'dark' ? '切换到白亮模式' : '切换到暗黑模式'"
+            @click="toggleTheme"
+          >
+            <svg v-if="theme === 'dark'" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" fill="currentColor" />
+              <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+            <svg v-else viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+              <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z" fill="currentColor" />
+            </svg>
+            <span>{{ theme === 'dark' ? '白亮' : '暗黑' }}</span>
+          </button>
         </div>
       </header>
 
@@ -105,8 +119,8 @@
             <template #reference>
               <button class="pbtn" title="分别设置成交量与副图指标的背景颜色">
                 <span class="ma-dots">
-                  <i :style="{ background: paneColors.vol || '#3a4155' }" />
-                  <i :style="{ background: paneColors.ind || '#3a4155' }" />
+                  <i :style="{ background: paneColors.vol || 'var(--border-strong)' }" />
+                  <i :style="{ background: paneColors.ind || 'var(--border-strong)' }" />
                 </span>
                 副图配色
               </button>
@@ -118,7 +132,7 @@
                 <input
                   type="color"
                   class="ma-color"
-                  :value="paneColors.vol || '#2a3040'"
+                  :value="paneColors.vol || 'var(--panel-3)'"
                   @input="setPaneColor('vol', $event.target.value)"
                 />
                 <span class="ma-hex num">{{ paneColors.vol || '默认' }}</span>
@@ -128,7 +142,7 @@
                 <input
                   type="color"
                   class="ma-color"
-                  :value="paneColors.ind || '#2a3040'"
+                  :value="paneColors.ind || 'var(--panel-3)'"
                   @input="setPaneColor('ind', $event.target.value)"
                 />
                 <span class="ma-hex num">{{ paneColors.ind || '默认' }}</span>
@@ -201,6 +215,7 @@
         :pane-colors="paneColors"
         :key-context="keyContext"
         :show-chip="showChip"
+        :theme="theme"
         @pick-bar="openIntraday"
         @chart-focus="keyContext = 'chart'"
       />
@@ -208,6 +223,7 @@
         v-else
         :code="active ? active.id : ''"
         :name="active ? active.name : ''"
+        :theme="theme"
         @close="continuousMode = false"
       />
 
@@ -254,6 +270,7 @@
       :name="active ? active.name : ''"
       :date="dlgDate"
       :avail-dates="availDates"
+      :theme="theme"
     />
 
   </div>
@@ -269,6 +286,7 @@ import MultiDayIntraday from './components/MultiDayIntraday.vue';
 import SidePanel from './components/SidePanel.vue';
 import { getFloatShares, getHealth, getIntradayDates, getKline, getKlineFq, getQuote, getWatchlist } from './api';
 import { readOrderState, sortByOrder } from './utils/watchlistOrder.js';
+import { applyThemeToDocument, readTheme, THEME_KEY } from './utils/theme.js';
 
 const PERIODS = [
   { key: 'm5', label: '5分' },
@@ -330,7 +348,7 @@ const maParams = ref(saved.ma && saved.ma.length ? [...saved.ma] : [...MA_DEFAUL
 const maInput = ref(maParams.value.join(','));
 
 /** 均线配色表：MA 参数条数可自定义，颜色按需取用，不够时循环补足 */
-const MA_COLORS_DEFAULT = ['#f0b90b', '#4ea8ff', '#c084fc', '#26a69a', '#e6e8ee', '#ff7a7a', '#5eead4', '#fbbf24'];
+const MA_COLORS_DEFAULT = ['#f0b90b', 'var(--accent)', '#c084fc', '#26a69a', 'var(--text-strong)', '#ff7a7a', '#5eead4', '#fbbf24'];
 /** 颜色与 MA 参数一一对应；旧配置（固定 5 色 / 条数不符）在此补齐或截断 */
 function fitMaColors(colors, params) {
   return params.map((_, i) => (colors && colors[i]) || MA_COLORS_DEFAULT[i % MA_COLORS_DEFAULT.length]);
@@ -605,6 +623,16 @@ const nowTick = ref(0);                // 每 30s +1，驱动新鲜度年龄重�
 const autoRefresh = ref(localStorage.getItem('kl-app.autoRefresh') !== '0');
 watch(autoRefresh, (v) => localStorage.setItem('kl-app.autoRefresh', v ? '1' : '0'));
 
+/** 暗黑 / 白亮模式：主题状态驱动 DOM class、CSS 变量与所有 canvas 配色 */
+const theme = ref(readTheme());
+function toggleTheme() {
+  theme.value = theme.value === 'dark' ? 'light' : 'dark';
+}
+watch(theme, (v) => {
+  applyThemeToDocument(v);
+  try { localStorage.setItem(THEME_KEY, v); } catch { /* 忽略 */ }
+}, { immediate: true });
+
 function inTradingHours(d = new Date()) {
   const dow = d.getDay();
   if (dow === 0 || dow === 6) return false;
@@ -720,7 +748,7 @@ onBeforeUnmount(() => {
 .nm {
   font-size: 16px;
   font-weight: 600;
-  color: #e6e8ee;
+  color: var(--text-strong);
   white-space: nowrap;
 }
 
@@ -733,8 +761,8 @@ onBeforeUnmount(() => {
   font-size: 10px;
   padding: 1px 5px;
   border-radius: 3px;
-  background: #232936;
-  color: #8b90a0;
+  background: var(--panel-3);
+  color: var(--text-dim);
 }
 
 .quote {
@@ -765,7 +793,7 @@ onBeforeUnmount(() => {
 }
 
 .sep {
-  color: #333a4b;
+  color: var(--border-strong);
 }
 
 /* 数据新鲜度徽章：ok 绿点 / warn 黄点（超 15 分钟）/ bad 红点（超 40 分钟） */
@@ -775,8 +803,8 @@ onBeforeUnmount(() => {
   gap: 5px;
   padding: 2px 8px;
   border-radius: 10px;
-  background: #171c29;
-  border: 1px solid #262d3d;
+  background: var(--panel-3);
+  border: 1px solid var(--border-strong);
 }
 .fresh .dot {
   width: 6px;
@@ -788,19 +816,19 @@ onBeforeUnmount(() => {
   background: #facc15;
 }
 .fresh.warn {
-  color: #e5d8a8;
-  border-color: #5a4d1e;
+  color: var(--warn-text);
+  border-color: var(--warn-border);
 }
 .fresh.bad .dot {
   background: #f87171;
   box-shadow: 0 0 4px rgba(248, 113, 113, 0.7);
 }
 .fresh.bad {
-  color: #f3b8b8;
-  border-color: #6b2b2b;
+  color: var(--bad-text);
+  border-color: var(--bad-border);
 }
 .fresh.unknown .dot {
-  background: #6b7280;
+  background: var(--muted-2);
 }
 
 /* 交易时段自动刷新开关 */
@@ -812,9 +840,28 @@ onBeforeUnmount(() => {
   user-select: none;
 }
 .autoref input {
-  accent-color: #3b82f6;
+  accent-color: var(--accent);
   cursor: pointer;
   margin: 0;
+}
+
+/* 暗黑 / 白亮模式切换按钮 */
+.theme-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  color: var(--text-dim);
+  background: var(--panel-3);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+.theme-btn:hover {
+  color: var(--text-strong);
+  border-color: var(--accent);
 }
 
 .controls {
@@ -847,9 +894,9 @@ onBeforeUnmount(() => {
 .pbtn {
   padding: 4px 11px;
   font-size: 12px;
-  color: #9aa0b0;
-  background: #1b2130;
-  border: 1px solid #262d3d;
+  color: var(--text-dim);
+  background: var(--panel-3);
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   cursor: pointer;
   white-space: nowrap;
@@ -858,14 +905,14 @@ onBeforeUnmount(() => {
 }
 
 .pbtn:hover:not(:disabled) {
-  color: #d6dae3;
-  border-color: #37405a;
+  color: var(--text);
+  border-color: var(--border-strong);
 }
 
 .pbtn.on {
   color: #fff;
-  background: #2563eb;
-  border-color: #3b82f6;
+  background: var(--accent);
+  border-color: var(--accent);
 }
 
 /* 均线颜色按钮：小色点预览当前每条均线的颜色 */
@@ -880,7 +927,7 @@ onBeforeUnmount(() => {
   height: 6px;
   border-radius: 50%;
   margin-right: -1px;
-  border: 1px solid #1b2130;
+  border: 1px solid var(--panel-3);
 }
 
 .pbtn:disabled {
@@ -896,7 +943,7 @@ onBeforeUnmount(() => {
   gap: 10px;
   padding: 0 16px;
   font-size: 11px;
-  color: #5b6273;
+  color: var(--muted-2);
   border-top: 1px solid var(--border);
   background: var(--panel);
 }
@@ -943,7 +990,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .keyhint.list {
-  color: #2563eb;
+  color: var(--accent);
   background: rgba(37, 99, 235, 0.09);
 }
 .keyhint.chart {
@@ -979,7 +1026,7 @@ onBeforeUnmount(() => {
 }
 .ma-colors-pop .ma-colors-title {
   font-size: 11px;
-  color: #8a91a3;
+  color: var(--text-dim);
   margin-bottom: 2px;
 }
 .ma-colors-pop .ma-color-row {
@@ -987,14 +1034,14 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  color: #c9cedb;
+  color: var(--text);
 }
 .ma-colors-pop .ma-color-row .ma-name {
   width: 54px;
   flex: none;
 }
 .ma-colors-pop .ma-color-row .ma-hex {
-  color: #6b7280;
+  color: var(--muted-2);
   font-size: 11px;
 }
 
@@ -1017,7 +1064,7 @@ onBeforeUnmount(() => {
 .lnk {
   background: none;
   border: none;
-  color: #4ea8ff;
+  color: var(--accent);
   font-size: 12px;
   cursor: pointer;
   padding: 0;
@@ -1028,7 +1075,7 @@ onBeforeUnmount(() => {
 }
 
 .ops-tip {
-  color: #6b7280;
+  color: var(--muted-2);
   font-size: 10px;
   margin-left: auto;
 }
@@ -1041,34 +1088,34 @@ onBeforeUnmount(() => {
   margin-top: 4px;
   border-top: 1px dashed rgba(120, 123, 134, 0.25);
   font-size: 12px;
-  color: #c9cedb;
+  color: var(--text);
 }
 
 .ma-lbl {
   flex: none;
-  color: var(--muted, #8a91a3);
+  color: var(--muted, var(--text-dim));
 }
 
 .ma-in {
   width: 110px;
-  background: #1c2029;
-  border: 1px solid #2b3142;
+  background: var(--panel-3);
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
-  color: #e6e8ee;
+  color: var(--text-strong);
   font-size: 12px;
   padding: 3px 6px;
   outline: none;
 }
 
 .ma-in:focus {
-  border-color: #4ea8ff;
+  border-color: var(--accent);
 }
 
 .ma-color {
   width: 24px;
   height: 18px;
   padding: 0;
-  border: 1px solid #2b3142;
+  border: 1px solid var(--border-strong);
   border-radius: 3px;
   background: transparent;
   cursor: pointer;
@@ -1088,7 +1135,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  color: #c9cedb;
+  color: var(--text);
   padding: 4px 2px;
   cursor: pointer;
   user-select: none;
@@ -1099,7 +1146,7 @@ onBeforeUnmount(() => {
 }
 
 .ind-opt input {
-  accent-color: #2563eb;
+  accent-color: var(--accent);
   margin: 0;
 }
 </style>

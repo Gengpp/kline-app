@@ -496,8 +496,8 @@ function signed(v) {
 }
 
 .rail:hover {
-  color: #c8ccd6;
-  background: #171b26;
+  color: var(--text);
+  background: var(--panel-3);
 }
 
 .rail-btn {
@@ -513,7 +513,7 @@ function signed(v) {
 
 .rail-count {
   font-size: 10px;
-  color: #4e5566;
+  color: var(--muted-2);
   writing-mode: vertical-rl;
 }
 
@@ -525,7 +525,7 @@ function signed(v) {
 .title {
   font-size: 13px;
   font-weight: 600;
-  color: #e6e8ee;
+  color: var(--text-strong);
   margin-bottom: 8px;
   display: flex;
   align-items: center;
@@ -546,17 +546,17 @@ function signed(v) {
   place-items: center;
   font-size: 14px;
   line-height: 1;
-  color: #8b93a5;
-  background: #1b2130;
-  border: 1px solid #262d3d;
+  color: var(--text-dim);
+  background: var(--panel-3);
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   cursor: pointer;
 }
 
 .tbtn:hover {
-  color: #fff;
-  border-color: #3b82f6;
-  background: #1e2734;
+  color: var(--text-strong);
+  border-color: var(--accent);
+  background: var(--hover-bg);
 }
 
 .count {
@@ -584,19 +584,19 @@ function signed(v) {
 }
 
 .chip:hover {
-  color: #c8ccd6;
+  color: var(--text);
 }
 
 .chip.on {
-  color: #fff;
-  background: #2a3550;
-  border-color: #3b4d78;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
 }
 
 .hint {
   margin-top: 6px;
   font-size: 10px;
-  color: #5b6273;
+  color: var(--muted-2);
   text-align: center;
 }
 
@@ -619,15 +619,15 @@ function signed(v) {
 }
 
 .row + .row {
-  border-top-color: rgba(35, 40, 56, 0.55);
+  border-top-color: var(--border);
 }
 
 .row:hover {
-  background: #1a1f2c;
+  background: var(--hover-bg);
 }
 
 .row.active {
-  background: #1d2637;
+  background: var(--active-bg);
   border-left-color: var(--accent);
 }
 
@@ -647,11 +647,11 @@ function signed(v) {
 
 /* 拖拽落点指示线 */
 .row.drop-above {
-  border-top-color: #3b82f6;
+  border-top-color: var(--accent);
 }
 
 .row.drop-below {
-  border-bottom-color: #3b82f6;
+  border-bottom-color: var(--accent);
 }
 
 .col-l {
@@ -661,7 +661,7 @@ function signed(v) {
 
 .name {
   font-size: 13px;
-  color: #dcdfe6;
+  color: var(--text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -683,7 +683,7 @@ function signed(v) {
 }
 
 .pin.tail {
-  color: #8b90a0;
+  color: var(--text-dim);
   border-color: rgba(139, 144, 160, 0.4);
   background: rgba(139, 144, 160, 0.12);
 }
@@ -701,8 +701,8 @@ function signed(v) {
   font-size: 10px;
   padding: 0 3px;
   border-radius: 2px;
-  background: #232936;
-  color: #8b90a0;
+  background: var(--panel-3);
+  color: var(--text-dim);
   line-height: 13px;
 }
 
@@ -737,10 +737,10 @@ function signed(v) {
   z-index: 3000;
   min-width: 132px;
   padding: 4px;
-  background: #1d2434;
-  border: 1px solid #313a52;
+  background: var(--panel-3);
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 6px 18px var(--shadow);
 }
 
 .ctx-item {
@@ -750,7 +750,7 @@ function signed(v) {
   width: 100%;
   padding: 6px 10px;
   font-size: 12px;
-  color: #c9cedb;
+  color: var(--text);
   background: transparent;
   border: none;
   border-radius: 4px;
@@ -759,8 +759,8 @@ function signed(v) {
 }
 
 .ctx-item:hover {
-  background: #27314a;
-  color: #fff;
+  background: var(--hover-bg);
+  color: var(--text-strong);
 }
 
 .ctx-item.danger {

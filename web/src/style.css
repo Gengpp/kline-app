@@ -1,13 +1,63 @@
+/* ---------------- 白亮模式（默认变量） ---------------- */
 :root {
+  color-scheme: light;
+  --bg: #f4f6fa;
+  --panel: #ffffff;
+  --panel-2: #f5f7fb;
+  --panel-3: #e9edf4;
+  --border: #d9e0ea;
+  --border-strong: #c2ccda;
+  --text: #243044;
+  --text-strong: #111827;
+  --text-dim: #526071;
+  --muted: #6b7789;
+  --muted-2: #95a0b0;
+  --up: #e11d1d;
+  --down: #0f9d58;
+  --accent: #2563eb;
+  --accent-soft: rgba(37, 99, 235, 0.10);
+  --grid: rgba(100, 116, 139, 0.28);
+  --shadow: rgba(15, 23, 42, 0.14);
+  --hover-bg: #e9eef6;
+  --active-bg: #dbeafe;
+  --chip-bg: rgba(255, 255, 255, 0.86);
+  --dialog-bg: rgba(255, 255, 255, 0.96);
+  --panel-border: rgba(225, 29, 29, 0.45);
+  --warn-text: #8a5a00;
+  --warn-border: #e3c25e;
+  --bad-text: #b42318;
+  --bad-border: #f0a3a0;
+}
+
+/* ---------------- 暗黑模式（Element Plus 的 html.dark 同步） ---------------- */
+:root.dark {
+  color-scheme: dark;
   --bg: #0d1117;
   --panel: #131722;
   --panel-2: #171b26;
+  --panel-3: #1b2130;
   --border: #232838;
+  --border-strong: #2b3142;
   --text: #d1d4dc;
+  --text-strong: #e6e8ee;
+  --text-dim: #9aa0b0;
   --muted: #787b86;
+  --muted-2: #5b6273;
   --up: #ef4444;
   --down: #22c55e;
   --accent: #3b82f6;
+  --accent-soft: rgba(59, 130, 246, 0.22);
+  --grid: rgba(58, 65, 85, 0.45);
+  --shadow: rgba(0, 0, 0, 0.45);
+  --hover-bg: #1a1f2c;
+  --active-bg: #1d2637;
+  --chip-bg: rgba(16, 20, 28, 0.62);
+  --dialog-bg: rgba(20, 24, 33, 0.92);
+  --panel-border: rgba(239, 68, 68, 0.45);
+  --warn-text: #e5d8a8;
+  --warn-border: #5a4d1e;
+  --bad-text: #f3b8b8;
+  --bad-border: #6b2b2b;
 }
 
 * {
@@ -28,6 +78,7 @@ body {
   font-size: 13px;
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
+  transition: background-color 0.18s, color 0.18s;
 }
 
 .num {
@@ -53,19 +104,19 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #2b3142;
+  background: var(--border-strong);
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #3a4157;
+  background: var(--muted);
 }
 
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 
-/* Element Plus 深色微调 */
+/* Element Plus 微调：深浅两套都由上面的 CSS 变量驱动 */
 .el-dialog {
   --el-dialog-bg-color: var(--panel);
   border: 1px solid var(--border);

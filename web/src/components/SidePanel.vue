@@ -447,8 +447,8 @@ async function copyCode() {
 }
 
 .rail:hover {
-  color: #c8ccd6;
-  background: #171b26;
+  color: var(--text);
+  background: var(--panel-3);
 }
 
 .rail-btn {
@@ -473,7 +473,7 @@ async function copyCode() {
 
 .stitle {
   font-size: 12px;
-  color: #9aa0b0;
+  color: var(--text-dim);
   letter-spacing: 0.5px;
 }
 
@@ -488,7 +488,7 @@ async function copyCode() {
   display: grid;
   place-items: center;
   font-size: 13px;
-  color: #8b93a5;
+  color: var(--text-dim);
   background: transparent;
   border: 1px solid transparent;
   border-radius: 3px;
@@ -496,8 +496,8 @@ async function copyCode() {
 }
 
 .ibtn:hover:not(:disabled) {
-  color: #d6dae3;
-  background: #1e2431;
+  color: var(--text);
+  background: var(--hover-bg);
 }
 
 .ibtn:disabled {
@@ -544,7 +544,7 @@ async function copyCode() {
 .nm {
   font-size: 15px;
   font-weight: 600;
-  color: #e6e8ee;
+  color: var(--text-strong);
 }
 
 .tags {
@@ -557,13 +557,13 @@ async function copyCode() {
   font-style: normal;
   padding: 1px 5px;
   border-radius: 3px;
-  background: #232936;
-  color: #8b90a0;
+  background: var(--panel-3);
+  color: var(--text-dim);
 }
 
 .tag.dim {
-  background: #1c2130;
-  color: #6d7385;
+  background: var(--panel-3);
+  color: var(--text-dim);
 }
 
 .hcode {
@@ -621,13 +621,13 @@ async function copyCode() {
   border-radius: 3px;
   background: rgba(239, 68, 68, 0.12);
   border: 1px solid rgba(239, 68, 68, 0.3);
-  color: #f0857f;
+  color: var(--up);
 }
 
 .flag.down {
   background: rgba(34, 197, 94, 0.12);
   border-color: rgba(34, 197, 94, 0.3);
-  color: #6ed69a;
+  color: var(--down);
 }
 
 .nohint {
@@ -646,7 +646,7 @@ async function copyCode() {
   height: 46px;
   margin-bottom: 8px;
   border-radius: 4px;
-  background: linear-gradient(90deg, #171b26 25%, #1e2430 37%, #171b26 63%);
+  background: linear-gradient(90deg, var(--panel-3) 25%, var(--panel-3) 37%, var(--panel-3) 63%);
   background-size: 400% 100%;
   animation: shimmer 1.2s ease-in-out infinite;
 }
@@ -663,7 +663,7 @@ async function copyCode() {
 /* ---- 卡片 ---- */
 .card {
   background: var(--panel-2);
-  border: 1px solid #1e2432;
+  border: 1px solid var(--border);
   border-radius: 6px;
   padding: 9px 10px 10px;
   margin-bottom: 8px;
@@ -673,7 +673,7 @@ async function copyCode() {
   margin: 0 0 7px;
   font-size: 11px;
   font-weight: 500;
-  color: #7f8698;
+  color: var(--text-dim);
   letter-spacing: 0.4px;
   display: flex;
   align-items: center;
@@ -685,7 +685,7 @@ async function copyCode() {
   margin: 2px 2px 0;
   font-size: 10px;
   line-height: 1.6;
-  color: #4e5566;
+  color: var(--muted-2);
 }
 
 .pill {
@@ -693,18 +693,18 @@ async function copyCode() {
   font-size: 10px;
   padding: 1px 6px;
   border-radius: 8px;
-  background: #222836;
+  background: var(--panel-3);
   font-weight: 400;
 }
 
 .pill.up {
   background: rgba(239, 68, 68, 0.15);
-  color: #f0857f;
+  color: var(--up);
 }
 
 .pill.down {
   background: rgba(34, 197, 94, 0.15);
-  color: #6ed69a;
+  color: var(--down);
 }
 
 .kv {
@@ -716,14 +716,14 @@ async function copyCode() {
 }
 
 .kv dt {
-  color: #6d7385;
+  color: var(--text-dim);
   white-space: nowrap;
 }
 
 .kv dd {
   margin: 0;
   text-align: right;
-  color: #c8ccd6;
+  color: var(--text);
 }
 
 /* 涨跌色需高于 .kv dd 的默认色，故提高特异性 */
@@ -746,12 +746,12 @@ async function copyCode() {
 .hint-line {
   margin-top: 7px;
   font-size: 10px;
-  color: #5b6273;
+  color: var(--muted-2);
   line-height: 1.5;
 }
 
 .sep {
-  color: #333a4b;
+  color: var(--border-strong);
 }
 
 /* ---- 区间位置条 ---- */
@@ -763,7 +763,7 @@ async function copyCode() {
   position: relative;
   height: 6px;
   border-radius: 3px;
-  background: linear-gradient(90deg, rgba(34, 197, 94, 0.75), #3a4152 50%, rgba(239, 68, 68, 0.75));
+  background: linear-gradient(90deg, rgba(34, 197, 94, 0.75), var(--border-strong) 50%, rgba(239, 68, 68, 0.75));
 }
 
 .pos-dot {
@@ -773,10 +773,10 @@ async function copyCode() {
   height: 9px;
   margin-left: -4.5px;
   border-radius: 50%;
-  background: #f2f4f8;
-  border: 1.5px solid #0d1117;
+  background: var(--text-strong);
+  border: 1.5px solid var(--bg);
   transform: translateY(-50%);
-  box-shadow: 0 0 0 1px rgba(13, 17, 23, 0.8), 0 1px 3px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 0 0 1px var(--shadow), 0 1px 3px var(--shadow);
 }
 
 .pos-lbl {
@@ -785,11 +785,11 @@ async function copyCode() {
   gap: 4px;
   margin-top: 5px;
   font-size: 10px;
-  color: #5b6273;
+  color: var(--muted-2);
 }
 
 .pos-lbl .mid {
-  color: #8b90a0;
+  color: var(--text-dim);
 }
 
 /* ---- 阶段表现 ---- */
@@ -805,12 +805,12 @@ async function copyCode() {
   justify-content: space-between;
   padding: 5px 7px;
   border-radius: 4px;
-  background: #1b2130;
+  background: var(--panel-3);
   font-size: 12px;
 }
 
 .pl {
-  color: #6d7385;
+  color: var(--text-dim);
   font-size: 11px;
 }
 
@@ -830,18 +830,18 @@ async function copyCode() {
   min-width: 78px;
   padding: 5px 8px;
   font-size: 11px;
-  color: #a8aebc;
-  background: #1b2130;
-  border: 1px solid #262d3d;
+  color: var(--text);
+  background: var(--panel-3);
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   cursor: pointer;
   white-space: nowrap;
 }
 
 .abtn:hover:not(:disabled) {
-  color: #e6e8ee;
-  border-color: #3b82f6;
-  background: #1e2734;
+  color: var(--text-strong);
+  border-color: var(--accent);
+  background: var(--hover-bg);
 }
 
 .abtn:disabled {

@@ -60,6 +60,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import * as echarts from 'echarts';
 import { getIntraday } from '../api';
 import { fmtAmount, fmtVol } from '../utils/indicator';
+import { chartPalette } from '../utils/theme.js';
 
 const props = defineProps({
   modelValue: Boolean,
@@ -67,12 +68,12 @@ const props = defineProps({
   name: String,
   date: String,
   availDates: { type: Array, default: () => [] },
+  theme: { type: String, default: 'dark' },
 });
 const emit = defineEmits(['update:modelValue']);
 
-const UP = '#ef4444';
-const DOWN = '#22c55e';
-const MUTED = '#787b86';
+/** ECharts 配色跟随全局主题 */
+const pal = computed(() => chartPalette(props.theme));
 
 const visible = computed({
   get: () => props.modelValue,
@@ -127,6 +128,7 @@ function render() {
   if (ro) { ro.disconnect(); ro = null; }
   if (chart) { chart.dispose(); chart = null; }
   chart = echarts.init(chartEl.value);
+  const cp = pal.value;
 
   const pts = d.points;
   const times = pts.map((p) => p[0]);
@@ -140,7 +142,7 @@ function render() {
     },
   }));
   const up = prices[prices.length - 1] >= (d.prevClose || prices[0]);
-  const lineColor = up ? UP : DOWN;
+  const lineColor = up ? cp.up : cp.down;
 
   chart.setOption({
     animation: false,
@@ -150,27 +152,27 @@ function render() {
       left: 52,
       itemWidth: 12,
       itemHeight: 7,
-      textStyle: { color: MUTED, fontSize: 11 },
+      textStyle: { color: cp.muted, fontSize: 11 },
       data: ['价格', '均价'],
     },
     tooltip: {
       trigger: 'axis',
-      backgroundColor: 'rgba(22,26,36,0.96)',
-      borderColor: '#2b3142',
-      textStyle: { color: '#d1d4dc', fontSize: 12 },
+      backgroundColor: cp.tooltipBg,
+      borderColor: cp.tooltipBorder,
+      textStyle: { color: cp.tooltipText, fontSize: 12 },
       formatter: (ps) => {
         const i = ps[0].dataIndex;
         const p = pts[i];
         const prev = d.prevClose || p[1];
         const chg = ((p[1] - prev) / prev) * 100;
-        const c = p[1] >= prev ? UP : DOWN;
-        return `<div style="color:#e6e8ee;margin-bottom:4px">${d.date} ${p[0]}</div>
+        const c = p[1] >= prev ? cp.up : cp.down;
+        return `<div style="color:${cp.tooltipTitle};margin-bottom:4px">${d.date} ${p[0]}</div>
           <div>价格 <b style="color:${c}">${p[1].toFixed(3)}</b>（${chg > 0 ? '+' : ''}${chg.toFixed(2)}%）</div>
           <div>均价 <b style="color:#f0b90b">${p[2].toFixed(3)}</b></div>
           <div>量 ${fmtVol(p[3])}　额 ${fmtAmount(p[4])}</div>`;
       },
     },
-    axisPointer: { link: [{ xAxisIndex: 'all' }], label: { backgroundColor: '#3a4155', fontSize: 10 } },
+    axisPointer: { link: [{ xAxisIndex: 'all' }], label: { backgroundColor: cp.crossBg, fontSize: 10 } },
     grid: [
       { left: 52, right: 16, top: 22, height: '62%' },
       { left: 52, right: 16, top: '74%', height: '18%' },
@@ -180,10 +182,10 @@ function render() {
       data: times,
       gridIndex: i,
       boundaryGap: false,
-      axisLine: { lineStyle: { color: '#3a4155' } },
+      axisLine: { lineStyle: { color: cp.line } },
       axisTick: { show: false },
       axisLabel: {
-        color: MUTED,
+        color: cp.muted,
         fontSize: 10,
         show: i === 1,
         hideOverlap: true,
@@ -201,15 +203,15 @@ function render() {
         boundaryGap: ['8%', '8%'],
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: MUTED, fontSize: 10, formatter: (v) => (v < 5 ? v.toFixed(3) : v.toFixed(2)) },
-        splitLine: { lineStyle: { color: 'rgba(58,65,85,0.4)' } },
+        axisLabel: { color: cp.muted, fontSize: 10, formatter: (v) => (v < 5 ? v.toFixed(3) : v.toFixed(2)) },
+        splitLine: { lineStyle: { color: cp.gridH } },
       },
       {
         gridIndex: 1,
         splitNumber: 2,
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: MUTED, fontSize: 10, formatter: (v) => (v >= 1e8 ? (v / 1e8).toFixed(1) + '亿' : v >= 1e4 ? (v / 1e4).toFixed(0) + '万' : v) },
+        axisLabel: { color: cp.muted, fontSize: 10, formatter: (v) => (v >= 1e8 ? (v / 1e8).toFixed(1) + '亿' : v >= 1e4 ? (v / 1e4).toFixed(0) + '万' : v) },
         splitLine: { show: false },
       },
     ],
@@ -225,8 +227,8 @@ function render() {
           ? {
               silent: true,
               symbol: 'none',
-              lineStyle: { color: '#4b5563', type: 'dashed', width: 1 },
-              label: { formatter: '昨收 ' + f(d.prevClose), color: MUTED, fontSize: 10, position: 'insideEndTop' },
+              lineStyle: { color: cp.crossLine, type: 'dashed', width: 1 },
+              label: { formatter: '昨收 ' + f(d.prevClose), color: cp.muted, fontSize: 10, position: 'insideEndTop' },
               data: [{ yAxis: d.prevClose }],
             }
           : undefined,
@@ -283,6 +285,11 @@ watch(
   },
 );
 
+/** 主题切换：弹窗打开时按新调色板重建 ECharts 实例 */
+watch(() => props.theme, () => {
+  if (visible.value && data.value) nextTick(render);
+});
+
 onBeforeUnmount(() => {
   if (ro) ro.disconnect();
   if (chart) chart.dispose();
@@ -298,7 +305,7 @@ onBeforeUnmount(() => {
 }
 
 .title {
-  color: #e6e8ee;
+  color: var(--text-strong);
   font-weight: 600;
 }
 
@@ -310,7 +317,7 @@ onBeforeUnmount(() => {
 
 .warn {
   font-size: 11px;
-  color: #d97706;
+  color: var(--up);
 }
 
 .state {
@@ -326,12 +333,12 @@ onBeforeUnmount(() => {
 }
 
 .state.err {
-  color: #f0a05a;
+  color: var(--warn-text, #b45309);
 }
 
 .state .sub {
   font-size: 11px;
-  color: #5b6273;
+  color: var(--muted-2);
 }
 
 .dates {
@@ -346,23 +353,23 @@ onBeforeUnmount(() => {
 .dbtn {
   padding: 4px 10px;
   font-size: 12px;
-  color: #9aa0b0;
-  background: #1b2130;
-  border: 1px solid #262d3d;
+  color: var(--text-dim);
+  background: var(--panel-3);
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   cursor: pointer;
   font-variant-numeric: tabular-nums;
 }
 
 .dbtn:hover {
-  color: #d6dae3;
+  color: var(--text);
   border-color: #37405a;
 }
 
 .dbtn.on {
   color: #fff;
-  background: #2563eb;
-  border-color: #3b82f6;
+  background: var(--accent);
+  border-color: var(--accent);
 }
 
 .stats {

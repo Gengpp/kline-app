@@ -38,17 +38,16 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as echarts from 'echarts';
 import { getIntradayAll } from '../api';
 import { fmtAmount, fmtVol } from '../utils/indicator';
-
-const UP = '#ef4444';
-const DOWN = '#22c55e';
-const MUTED = '#787b86';
-const SEP = 'rgba(120,123,134,0.35)';
+import { chartPalette } from '../utils/theme.js';
 
 const props = defineProps({
   code: String,
   name: String,
+  theme: { type: String, default: 'dark' },
 });
 const emit = defineEmits(['close']);
+/** ECharts 不读 CSS 变量，跟随全局主题换色 */
+const pal = computed(() => chartPalette(props.theme));
 
 const data = ref(null);
 const loading = ref(false);
@@ -97,7 +96,7 @@ function buildDataset(days) {
     const pts = day.points;
     const base = day.prevClose || pts[0][1];
     const dayUp = pts[pts.length - 1][1] >= base;
-    pieces.push({ gte: bounds[di], lte: bounds[di] + pts.length - 1, color: dayUp ? UP : DOWN });
+    pieces.push({ gte: bounds[di], lte: bounds[di] + pts.length - 1, color: dayUp ? pal.value.up : pal.value.down });
     pts.forEach((p, i) => {
       xLabels.push(String(p[0]).split(' ')[1] || String(p[0]));
       prices.push(p[1]);
@@ -129,7 +128,7 @@ function buildDataset(days) {
   // 日分隔竖线（从第二个交易日起，画在前一日最后一根处）
   const sepLines = bounds.slice(1).map((b, i) => ({
     xAxis: b - 1,
-    lineStyle: { color: SEP, type: 'dashed', width: 1 },
+    lineStyle: { color: pal.value.sep, type: 'dashed', width: 1 },
     label: { show: false },
   }));
 
@@ -151,6 +150,7 @@ function render() {
   if (ro) { ro.disconnect(); ro = null; }
   if (chart) { chart.dispose(); chart = null; }
   chart = echarts.init(chartEl.value);
+  const p = pal.value;
 
   const ds = buildDataset(d.days);
   lastBounds = ds.bounds;
@@ -166,20 +166,20 @@ function render() {
     backgroundColor: 'transparent',
     tooltip: {
       trigger: 'axis',
-      backgroundColor: 'rgba(22,26,36,0.96)',
-      borderColor: '#2b3142',
-      textStyle: { color: '#d1d4dc', fontSize: 12 },
+      backgroundColor: p.tooltipBg,
+      borderColor: p.tooltipBorder,
+      textStyle: { color: p.tooltipText, fontSize: 12 },
       formatter: (ps) => {
         const t = ds.tips[ps[0].dataIndex];
         if (!t) return '';
-        const c = t.price >= t.prevClose ? UP : DOWN;
-        return `<div style="color:#e6e8ee;margin-bottom:4px">${t.date} ${t.time}</div>
+        const c = t.price >= t.prevClose ? p.up : p.down;
+        return `<div style="color:${p.tooltipTitle};margin-bottom:4px">${t.date} ${t.time}</div>
           <div>价格 <b style="color:${c}">${f(t.price)}</b>（较昨收 ${t.dayPct > 0 ? '+' : ''}${t.dayPct.toFixed(2)}%）</div>
           <div>均价 <b style="color:#f0b90b">${f(t.avg)}</b></div>
           <div>量 ${fmtVol(t.vol)}　额 ${fmtAmount(t.amount)}</div>`;
       },
     },
-    axisPointer: { link: [{ xAxisIndex: 'all' }], label: { backgroundColor: '#3a4155', fontSize: 10 } },
+    axisPointer: { link: [{ xAxisIndex: 'all' }], label: { backgroundColor: p.crossBg, fontSize: 10 } },
     // 交互：inside 支持拖动平移 + 滚轮缩放 + Shift+滚轮横向滚动；slider 提供可拖拽的概览条
     dataZoom: [
       {
@@ -201,20 +201,20 @@ function render() {
         bottom: 2,
         height: 18,
         brushSelect: false,
-        borderColor: '#2b3142',
-        backgroundColor: 'rgba(22,26,36,0.85)',
+        borderColor: p.tooltipBorder,
+        backgroundColor: p.tooltipBg,
         fillerColor: 'rgba(59,130,246,0.18)',
-        handleStyle: { color: '#3b82f6', borderColor: '#3b82f6' },
-        moveHandleStyle: { color: '#3b82f6' },
+        handleStyle: { color: p.accent, borderColor: p.accent },
+        moveHandleStyle: { color: p.accent },
         dataBackground: {
-          lineStyle: { color: '#4b5563', width: 1 },
+          lineStyle: { color: p.crossLine, width: 1 },
           areaStyle: { color: 'rgba(75,85,99,0.35)' },
         },
         selectedDataBackground: {
-          lineStyle: { color: '#3b82f6', width: 1 },
+          lineStyle: { color: p.accent, width: 1 },
           areaStyle: { color: 'rgba(59,130,246,0.25)' },
         },
-        textStyle: { color: '#8a91a3', fontSize: 10 },
+        textStyle: { color: p.muted, fontSize: 10 },
       },
     ],
     grid: [
@@ -226,10 +226,10 @@ function render() {
       data: ds.xLabels,
       gridIndex: i,
       boundaryGap: i === 1,
-      axisLine: { lineStyle: { color: '#3a4155' } },
+      axisLine: { lineStyle: { color: p.line } },
       axisTick: { show: false },
       axisLabel: {
-        color: MUTED,
+        color: p.axisText,
         fontSize: 10,
         show: i === 1,
         hideOverlap: false,
@@ -248,15 +248,15 @@ function render() {
         boundaryGap: ['6%', '6%'],
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: MUTED, fontSize: 10, formatter: (v) => (v < 5 ? v.toFixed(3) : v.toFixed(2)) },
-        splitLine: { lineStyle: { color: 'rgba(58,65,85,0.4)' } },
+        axisLabel: { color: p.axisText, fontSize: 10, formatter: (v) => (v < 5 ? v.toFixed(3) : v.toFixed(2)) },
+        splitLine: { lineStyle: { color: p.gridH } },
       },
       {
         gridIndex: 1,
         splitNumber: 2,
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: MUTED, fontSize: 10, formatter: (v) => (v >= 1e8 ? (v / 1e8).toFixed(1) + '亿' : v >= 1e4 ? (v / 1e4).toFixed(0) + '万' : v) },
+        axisLabel: { color: p.axisText, fontSize: 10, formatter: (v) => (v >= 1e8 ? (v / 1e8).toFixed(1) + '亿' : v >= 1e4 ? (v / 1e4).toFixed(0) + '万' : v) },
         splitLine: { show: false },
       },
     ],
@@ -275,7 +275,7 @@ function render() {
         data: ds.prices,
         showSymbol: false,
         lineStyle: { width: 1.2 },
-        itemStyle: { color: UP },
+        itemStyle: { color: p.up },
         markLine: {
           silent: true,
           symbol: 'none',
@@ -318,6 +318,8 @@ async function load() {
 
 // 内嵌模式：挂载即加载；切换标的时重新拉该股的分时
 watch(() => props.code, load);
+// 主题切换：ECharts 实例需要按新调色板重建
+watch(() => props.theme, () => nextTick(render));
 onMounted(load);
 
 onBeforeUnmount(() => {
@@ -379,9 +381,9 @@ defineExpose({
 
 .zoom-hint {
   font-size: 11px;
-  color: #7dd3fc;
+  color: var(--accent);
   padding: 2px 7px;
-  border: 1px solid rgba(125, 211, 252, 0.3);
+  border: 1px solid var(--border-strong);
   border-radius: 3px;
   cursor: help;
   white-space: nowrap;
@@ -390,19 +392,19 @@ defineExpose({
 .back {
   padding: 4px 10px;
   font-size: 12px;
-  color: #9aa0b0;
-  background: #1b2130;
+  color: var(--text-dim);
+  background: var(--panel-3);
   border: 1px solid #262d3d;
   border-radius: 4px;
   cursor: pointer;
 }
 .back:hover {
   color: #fff;
-  border-color: #3b82f6;
+  border-color: var(--accent);
 }
 
 .title {
-  color: #e6e8ee;
+  color: var(--text-strong);
   font-weight: 600;
 }
 
@@ -412,7 +414,7 @@ defineExpose({
 }
 
 .dim {
-  color: #8a91a3;
+  color: var(--text-dim);
   font-size: 12px;
 }
 

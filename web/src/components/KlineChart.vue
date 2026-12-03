@@ -99,6 +99,7 @@ function savePaneHeights() {
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { init, dispose, registerIndicator } from 'klinecharts';
 import { calcChipDistribution } from '../utils/chipDistribution.js';
+import { chartPalette } from '../utils/theme.js';
 
 const props = defineProps({
   data: { type: Object, default: null },
@@ -125,22 +126,15 @@ const props = defineProps({
   paneColors: { type: Object, default: () => ({ vol: '', ind: '' }) },
   /** 筹码峰开关：在主图右侧叠加持仓成本分布 */
   showChip: { type: Boolean, default: false },
+  /** 主题：dark / light，决定 canvas 侧全部颜色（CSS 变量对 canvas 无效） */
+  theme: { type: String, default: 'dark' },
 });
 const emit = defineEmits(['pick-bar', 'chart-focus']);
 
-const UP = '#ef4444';
-const DOWN = '#22c55e';
-const MUTED = '#787b86';
-/** 坐标轴刻度文字：深色背景上要比 MUTED 明显更亮，否则价格/日期数字看不清 */
-const AXIS_TEXT = '#cdd2de';
+/** 当前主题调色板：所有 canvas 绘制都从这里取色 */
+const pal = computed(() => chartPalette(props.theme));
 /** MA 颜色不足时按顺序补色（用户自定义 MA 参数可超过默认 5 条） */
 const MA_FALLBACK = ['#f0b90b', '#4ea8ff', '#c084fc', '#26a69a', '#e6e8ee', '#ff7a7a', '#5eead4', '#fbbf24'];
-const GRID = 'rgba(58,65,85,0.45)';
-
-/** 弱化模式色：深色背景上约 15% 透明度——刚好隐约可见，均线立刻成为视觉主体 */
-const UP_DIM = 'rgba(239,68,68,0.15)';
-const DOWN_DIM = 'rgba(34,197,94,0.15)';
-const MUTED_DIM = 'rgba(120,123,134,0.12)';
 
 const el = ref(null);
 let chart = null;
@@ -192,8 +186,8 @@ registerIndicator({
     const to = Math.min(list.length - 1, vr.to);
 
     ctx.save();
-    ctx.fillStyle = 'rgba(56,140,255,0.10)';
-    ctx.strokeStyle = 'rgba(122,180,255,0.95)';
+    ctx.fillStyle = pal.value.markFill;
+    ctx.strokeStyle = pal.value.markStroke;
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 3]);
 
@@ -332,7 +326,10 @@ function applyLimitFlags() {
  */
 function applyDim() {
   if (!chart) return;
-  const [up, down, muted] = props.dimKline ? [UP_DIM, DOWN_DIM, MUTED_DIM] : [UP, DOWN, MUTED];
+  const p = pal.value;
+  const [up, down, muted] = props.dimKline
+    ? [p.dimUp, p.dimDown, p.dimMuted]
+    : [p.up, p.down, p.muted];
   chart.setStyles({
     candle: {
       bar: {
@@ -346,12 +343,11 @@ function applyDim() {
         downWickColor: down,
         noChangeWickColor: muted,
       },
+      // 最高/最低标签始终用高饱和红/绿（弱化模式也不淡化），保证「当前窗口高低点」一眼可见
       priceMark: {
-        high: { show: true, color: props.dimKline ? MUTED_DIM : MUTED },
-        low: { show: true, color: props.dimKline ? MUTED_DIM : MUTED },
-        last: props.dimKline
-          ? { show: true, upColor: UP_DIM, downColor: DOWN_DIM, noChangeColor: MUTED_DIM }
-          : { show: true, upColor: UP, downColor: DOWN, noChangeColor: MUTED },
+        high: { show: true, color: p.highLabel },
+        low: { show: true, color: p.lowLabel },
+        last: { show: true, upColor: up, downColor: down, noChangeColor: muted },
       },
     },
   });
@@ -407,96 +403,106 @@ function pricePrecisionOf(bars) {
 }
 
 // ---------------- 样式 ----------------
-const STYLES = {
-  grid: {
-    horizontal: { color: GRID, size: 1, style: 'dashed' },
-    vertical: { color: 'rgba(58,65,85,0.25)', size: 1, style: 'dashed' },
-  },
-  candle: {
-    type: 'candle_solid',
-    bar: {
-      compareRule: 'current_open',
-      upColor: UP,
-      downColor: DOWN,
-      noChangeColor: MUTED,
-      upBorderColor: UP,
-      downBorderColor: DOWN,
-      noChangeBorderColor: MUTED,
-      upWickColor: UP,
-      downWickColor: DOWN,
-      noChangeWickColor: MUTED,
+/**
+ * klinecharts 的完整样式由主题调色板生成。
+ * 最高点 / 最低点 label：高饱和红 / 绿 + 加粗，解决原来 MUTED 灰色看不清的问题。
+ */
+function buildStyles(theme) {
+  const p = chartPalette(theme);
+  const upBars = p.up.replace(')', ',0.85)').replace('rgb(', 'rgba(');
+  const downBars = p.down.replace(')', ',0.85)').replace('rgb(', 'rgba(');
+  return {
+    grid: {
+      horizontal: { color: p.gridH, size: 1, style: 'dashed' },
+      vertical: { color: p.gridV, size: 1, style: 'dashed' },
     },
-    priceMark: {
-      show: true,
-      high: { show: true, color: MUTED, textSize: 10, textFamily: 'inherit', textWeight: 'normal' },
-      low: { show: true, color: MUTED, textSize: 10, textFamily: 'inherit', textWeight: 'normal' },
-      last: {
+    candle: {
+      type: 'candle_solid',
+      bar: {
+        compareRule: 'current_open',
+        upColor: p.up,
+        downColor: p.down,
+        noChangeColor: p.muted,
+        upBorderColor: p.up,
+        downBorderColor: p.down,
+        noChangeBorderColor: p.muted,
+        upWickColor: p.up,
+        downWickColor: p.down,
+        noChangeWickColor: p.muted,
+      },
+      priceMark: {
         show: true,
-        upColor: UP,
-        downColor: DOWN,
-        noChangeColor: MUTED,
-        text: { show: true, size: 11, color: '#ffffff', family: 'inherit', weight: 'normal' },
-        line: { show: true, style: 'dashed', dashedValue: [2, 2], size: 1 },
+        // 当前窗口最高 / 最低：最红、最绿（弱化 K 线模式下也不淡化）
+        high: { show: true, color: p.highLabel, textSize: 12, textFamily: 'inherit', textWeight: 'bold' },
+        low: { show: true, color: p.lowLabel, textSize: 12, textFamily: 'inherit', textWeight: 'bold' },
+        last: {
+          show: true,
+          upColor: p.up,
+          downColor: p.down,
+          noChangeColor: p.muted,
+          text: { show: true, size: 11, color: p.crossText, family: 'inherit', weight: 'normal' },
+          line: { show: true, style: 'dashed', dashedValue: [2, 2], size: 1 },
+        },
+      },
+      tooltip: {
+        showRule: 'always',
+        showType: 'standard',
+        text: { size: 11, color: p.tooltipText, family: 'inherit', weight: 'normal' },
+        rect: { position: 'fixed', paddingLeft: 6, paddingRight: 6, paddingTop: 4, paddingBottom: 4 },
       },
     },
-    tooltip: {
-      showRule: 'always',
-      showType: 'standard',
-      text: { size: 11, color: '#c8ccd6', family: 'inherit', weight: 'normal' },
-      rect: { position: 'fixed', paddingLeft: 6, paddingRight: 6, paddingTop: 4, paddingBottom: 4 },
-    },
-  },
-  indicator: {
-    ohlc: { compareRule: 'current_open', upColor: UP, downColor: DOWN, noChangeColor: MUTED },
-    bars: [
-      {
-        upColor: 'rgba(239,68,68,0.85)',
-        downColor: 'rgba(34,197,94,0.85)',
-        noChangeColor: 'rgba(120,123,134,0.6)',
-        borderColor: 'rgba(239,68,68,0.85)',
-        borderSize: 0,
+    indicator: {
+      ohlc: { compareRule: 'current_open', upColor: p.up, downColor: p.down, noChangeColor: p.muted },
+      bars: [
+        {
+          upColor: upBars,
+          downColor: downBars,
+          noChangeColor: p.muted,
+          borderColor: upBars,
+          borderSize: 0,
+        },
+      ],
+      lines: [
+        { color: '#f0b90b', size: 1, style: 'solid' },
+        { color: '#4ea8ff', size: 1, style: 'solid' },
+        { color: '#c084fc', size: 1, style: 'solid' },
+        { color: '#26a69a', size: 1, style: 'solid' },
+        { color: p.crossText, size: 1, style: 'solid' },
+      ],
+      lastValueMark: { show: false },
+      tooltip: {
+        showRule: 'always',
+        showType: 'standard',
+        // 关掉「MA5:10,20,60」这种标题行，只留彩色图例
+        title: { showName: false, showParams: false },
+        text: { size: 11, color: p.tooltipText, family: 'inherit', weight: 'normal' },
+        rect: { position: 'fixed', paddingLeft: 6, paddingRight: 6, paddingTop: 3, paddingBottom: 3 },
       },
-    ],
-    lines: [
-      { color: '#f0b90b', size: 1, style: 'solid' },
-      { color: '#4ea8ff', size: 1, style: 'solid' },
-      { color: '#c084fc', size: 1, style: 'solid' },
-      { color: '#26a69a', size: 1, style: 'solid' },
-      { color: '#e6e8ee', size: 1, style: 'solid' },
-    ],
-    lastValueMark: { show: false },
-    tooltip: {
-      showRule: 'always',
-      showType: 'standard',
-      // 关掉「MA5:10,20,60」这种标题行，只留彩色图例
-      title: { showName: false, showParams: false },
-      text: { size: 11, color: '#a8aebc', family: 'inherit', weight: 'normal' },
-      rect: { position: 'fixed', paddingLeft: 6, paddingRight: 6, paddingTop: 3, paddingBottom: 3 },
     },
-  },
-  xAxis: {
-    axisLine: { show: true, color: '#2b3142', size: 1 },
-    tickLine: { show: false, color: '#2b3142', size: 1, length: 3 },
-    tickText: { show: true, color: AXIS_TEXT, size: 11, family: 'inherit', weight: 'normal' },
-  },
-  yAxis: {
-    axisLine: { show: false, color: '#2b3142', size: 1 },
-    tickLine: { show: false, color: '#2b3142', size: 1, length: 3 },
-    tickText: { show: true, color: AXIS_TEXT, size: 11, family: 'inherit', weight: 'normal' },
-  },
-  // 分隔条加粗到 4px：既是可视分隔线，也是可拖动调整副图高度的热区（klinecharts dragEnabled 默认开启）
-  separator: { size: 4, color: '#2b3142', fill: true, activeBackgroundColor: 'rgba(59,130,246,0.28)' },
-  crosshair: {
-    horizontal: {
-      line: { show: true, style: 'dashed', dashedValue: [3, 3], size: 1, color: '#4b5563' },
-      text: { show: true, color: '#e6e8ee', size: 11, family: 'inherit', weight: 'normal', borderColor: '#3a4155', borderSize: 1, paddingLeft: 4, paddingRight: 4, paddingTop: 2, paddingBottom: 2, backgroundColor: '#3a4155' },
+    xAxis: {
+      axisLine: { show: true, color: p.line, size: 1 },
+      tickLine: { show: false, color: p.line, size: 1, length: 3 },
+      tickText: { show: true, color: p.axisText, size: 11, family: 'inherit', weight: 'normal' },
     },
-    vertical: {
-      line: { show: true, style: 'dashed', dashedValue: [3, 3], size: 1, color: '#4b5563' },
-      text: { show: true, color: '#e6e8ee', size: 11, family: 'inherit', weight: 'normal', borderColor: '#3a4155', borderSize: 1, paddingLeft: 4, paddingRight: 4, paddingTop: 2, paddingBottom: 2, backgroundColor: '#3a4155' },
+    yAxis: {
+      axisLine: { show: false, color: p.line, size: 1 },
+      tickLine: { show: false, color: p.line, size: 1, length: 3 },
+      tickText: { show: true, color: p.axisText, size: 11, family: 'inherit', weight: 'normal' },
     },
-  },
-};
+    // 分隔条加粗到 4px：既是可视分隔线，也是可拖动调整副图高度的热区（klinecharts dragEnabled 默认开启）
+    separator: { size: 4, color: p.line, fill: true, activeBackgroundColor: 'rgba(59,130,246,0.28)' },
+    crosshair: {
+      horizontal: {
+        line: { show: true, style: 'dashed', dashedValue: [3, 3], size: 1, color: p.crossLine },
+        text: { show: true, color: p.crossText, size: 11, family: 'inherit', weight: 'normal', borderColor: p.crossBg, borderSize: 1, paddingLeft: 4, paddingRight: 4, paddingTop: 2, paddingBottom: 2, backgroundColor: p.crossBg },
+      },
+      vertical: {
+        line: { show: true, style: 'dashed', dashedValue: [3, 3], size: 1, color: p.crossLine },
+        text: { show: true, color: p.crossText, size: 11, family: 'inherit', weight: 'normal', borderColor: p.crossBg, borderSize: 1, paddingLeft: 4, paddingRight: 4, paddingTop: 2, paddingBottom: 2, backgroundColor: p.crossBg },
+      },
+    },
+  };
+}
 
 // ---------------- 十字光标联动行情面板 ----------------
 /** 光标当前定位的 bar 索引；null = 未悬停（面板随之隐藏，不遮挡K线） */
@@ -548,7 +554,7 @@ const panel = computed(() => {
   const b = bars[i];
   const prev = i > 0 ? bars[i - 1] : null;
   const prevClose = prev ? prev[2] : b[1]; // 上市首日以开盘价兜底
-  const pc = (v) => (v >= prevClose ? UP : DOWN);
+  const pc = (v) => (v >= prevClose ? pal.value.up : pal.value.down);
   const pct = (v) => (((v - prevClose) / prevClose) * 100).toFixed(2) + '%';
   const prec = panelPrec(b[2]);
   const chg = b[2] - prevClose;
@@ -571,7 +577,7 @@ const panel = computed(() => {
   const ma5 = win5.length ? win5.reduce((s, x) => s + x[2], 0) / win5.length : null;
   const bias5 = ma5 ? ((b[2] - ma5) / ma5) * 100 : null;
   const bias5Text = bias5 == null ? '—' : (bias5 > 0 ? '+' : '') + bias5.toFixed(2) + '%';
-  const bias5C = bias5 == null ? '#8a91a3' : bias5 >= 0 ? UP : DOWN;
+  const bias5C = bias5 == null ? pal.value.muted : bias5 >= 0 ? pal.value.up : pal.value.down;
   // 悬停提示：公式 + 该 bar 收盘/MA5 数值 + 强弱含义
   const bias5Tip = ma5 && bias5 != null
     ? `乖离5 = (收盘价 − MA5) / MA5 × 100%\n收盘 ${b[2].toFixed(prec)}　MA5 ${ma5.toFixed(prec)}\n差值 ${(b[2] - ma5) >= 0 ? '+' : ''}${(b[2] - ma5).toFixed(prec)}\n${bias5 > 0 ? '股价在5日线上方（偏强）' : bias5 < 0 ? '股价在5日线下方（偏弱）' : '股价贴合5日线'}`
@@ -588,12 +594,12 @@ const panel = computed(() => {
     highC: pc(b[3]),
     lowC: pc(b[4]),
     chgPct: pct(b[2]),
-    chgC: chg >= 0 ? UP : DOWN,
+    chgC: chg >= 0 ? pal.value.up : pal.value.down,
     amplitude: prevClose ? (((b[3] - b[4]) / prevClose) * 100).toFixed(2) + '%' : '—',
     volText: volText(b[5]),
     amountText: amountText(b[5], b[3], b[4], b[2]),
     volRatio: vr ? vr.toFixed(2) : '—',
-    vrC: vr ? (vr >= 1 ? UP : DOWN) : '#8a91a3',
+    vrC: vr ? (vr >= 1 ? pal.value.up : pal.value.down) : pal.value.muted,
     turnoverText,
     turnoverC,
     bias5Text,
@@ -976,7 +982,8 @@ function drawChip() {
   const x0 = w - rightPad - CHIP_W;
 
   // 半透明底板（右缘不超过 x0+CHIP_W，留 2px 给价格轴）
-  ctx.fillStyle = 'rgba(16, 20, 28, 0.62)';
+  const p = pal.value;
+  ctx.fillStyle = p.chipBg;
   ctx.fillRect(x0 - 2, mainTop + 2, CHIP_W + 2, mainH - 4);
 
   const { prices, normalized, currentPrice, pMin, pMax } = chipInfo;
@@ -989,7 +996,7 @@ function drawChip() {
     if (!Number.isFinite(yy)) continue;
     const bw = v * CHIP_W;
     // 现价以下 = 获利（红），以上 = 套牢（绿）
-    ctx.fillStyle = prices[i] <= currentPrice ? 'rgba(239,68,68,0.60)' : 'rgba(34,197,94,0.52)';
+    ctx.fillStyle = prices[i] <= currentPrice ? p.chipUp : p.chipDown;
     ctx.fillRect(x0 + (CHIP_W - bw), yy - binH * 0.5, bw, Math.max(1, binH * 0.9));
   }
 
@@ -999,7 +1006,7 @@ function drawChip() {
     const ypv = Array.isArray(yp) ? yp[0] && yp[0].y : yp && yp.y;
     if (Number.isFinite(ypv) && ypv >= mainTop && ypv <= mainTop + mainH) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(245,158,11,0.9)';
+      ctx.strokeStyle = p.chipLine;
       ctx.lineWidth = 1;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
@@ -1011,7 +1018,7 @@ function drawChip() {
   }
 
   // 标签：获利比例 / 90%成本区间（画在底板顶部）
-  ctx.fillStyle = 'rgba(205,210,222,0.92)';
+  ctx.fillStyle = p.chipText;
   ctx.font = '10px sans-serif';
   ctx.textBaseline = 'top';
   ctx.fillText(`获利 ${(chipInfo.profitRatio * 100).toFixed(0)}%`, x0 + 2, mainTop + 4);
@@ -1114,7 +1121,7 @@ function onDomDblclick(e) {
 onMounted(() => {
   chart = init(el.value, {
     locale: 'zh-CN',
-    styles: STYLES,
+    styles: buildStyles(props.theme),
     layout: { barSpaceLimit: { min: 1, max: 40 } },
   });
   if (!chart) return;
@@ -1231,6 +1238,18 @@ watch(
   () => props.showChip,
   () => nextTick(scheduleChip),
 );
+/** 主题切换：重设整套 canvas 样式，再按弱化状态覆盖蜡烛/标签色并重绘标记 */
+watch(
+  () => props.theme,
+  () => nextTick(() => {
+    if (!chart) return;
+    chart.setStyles(buildStyles(props.theme));
+    applyDim();
+    applyMarks();
+    applyLimitFlags();
+    scheduleChip();
+  }),
+);
 watch(
   () => props.floatShares,
   () => nextTick(scheduleChip),
@@ -1254,6 +1273,17 @@ watch(
 /** 只读调试接口：当前柱宽（缩放程度），供自动化回归断言跨标的保持 */
 defineExpose({
   getBarSpace: () => curBarSpace,
+  /** 只读：当前窗口最高/最低 label 的实际颜色，供回归断言「最红最绿」 */
+  getPriceMark: () => {
+    const s = chart && chart.getStyles && chart.getStyles();
+    const pm = s && s.candle && s.candle.priceMark;
+    return pm ? {
+      high: pm.high && pm.high.color,
+      low: pm.low && pm.low.color,
+      highWeight: pm.high && pm.high.textWeight,
+      lowWeight: pm.low && pm.low.textWeight,
+    } : null;
+  },
   /** 只读：筹码峰最近一次计算结果（供回归断言绘制与统计） */
   getChipInfo: () => (chipInfo ? {
     uptoIndex: chipInfo.uptoIndex,
@@ -1318,7 +1348,7 @@ defineExpose({
   align-items: center;
   justify-content: center;
   gap: 8px;
-  background: rgba(13, 17, 23, 0.55);
+  background: var(--chip-bg);
   color: var(--muted);
   font-size: 12px;
   pointer-events: none;
@@ -1353,8 +1383,8 @@ defineExpose({
   position: absolute;
   min-width: 168px;
   padding: 8px 10px 6px;
-  background: rgba(20, 24, 33, 0.92);
-  border: 1px solid rgba(239, 68, 68, 0.45);
+  background: var(--dialog-bg);
+  border: 1px solid var(--panel-border, rgba(239, 68, 68, 0.45));
   border-radius: 6px;
   font-size: 12px;
   line-height: 1.7;
@@ -1390,14 +1420,14 @@ defineExpose({
 }
 
 .hp-na {
-  color: #5a6070;
+  color: var(--muted-2);
 }
 
 .hp-foot {
   margin-top: 4px;
   padding-top: 3px;
   border-top: 1px dashed rgba(120, 123, 134, 0.3);
-  color: #6b7280;
+  color: var(--muted-2);
   font-size: 10px;
 }
 </style>
