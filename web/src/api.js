@@ -53,7 +53,10 @@ export const getIntraday = (code, date) =>
   http.get('/api/intraday', { params: { code, date } });
 export const getIntradayDates = (code) =>
   http.get('/api/intraday/dates', { params: { code } });
-/** 连续分时：所有有分时的交易日拼接（同花顺多日分时式） */
+/** 连续分时分片：offset=0 为最新一段，越大越早；每次≤limit个交易日，避免一次性拉全量卡死 */
+export const getIntradayWindow = (code, offset = 0, limit = 10) =>
+  http.get('/api/intraday/window', { params: { code, offset, limit }, timeout: 30000 });
+/** 连续分时：所有有分时的交易日拼接（兼容旧调用，前端已改用 getIntradayWindow） */
 export const getIntradayAll = (code) =>
   http.get('/api/intraday/all', { params: { code }, timeout: 30000 });
 /** 流通股本（换手率分母，仅A股；腾讯源+后端缓存） */

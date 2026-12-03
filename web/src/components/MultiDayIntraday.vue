@@ -4,7 +4,9 @@
       <span class="title">{{ name }}</span>
       <span class="code num">{{ code }}</span>
       <el-tag size="small" effect="dark" type="success">连续分时</el-tag>
-      <span v-if="data" class="num dim">{{ data.days.length }} 个交易日 · {{ data.days[0].date }} ~ {{ data.days[data.days.length - 1].date }}</span>
+      <span v-if="data && data.days.length" class="num dim">
+        {{ data.days.length }} 个交易日 · 共 {{ totalDays }} 日 · {{ data.days[0].date }} ~ {{ data.days[data.days.length - 1].date }}
+      </span>
       <span
         v-if="data"
         class="zoom-hint"
@@ -14,31 +16,62 @@
         区间 {{ totalPct }}
       </span>
       <span class="spacer" />
+      <button
+        v-if="data && hasMore"
+        class="page"
+        title="加载更早的 10 个交易日（当前窗口将被替换）"
+        :disabled="loading"
+        @click="load(pageOffset + 1)"
+      >◀ 更早</button>
+      <button
+        v-if="data && pageOffset > 0"
+        class="page"
+        title="回到最近 10 个交易日"
+        :disabled="loading"
+        @click="load(0)"
+      >最新 ▶</button>
       <button class="back" title="返回 K 线图" @click="$emit('close')">返回K线</button>
     </div>
 
-    <div v-if="loading" class="state">加载全部分时…</div>
-    <div v-else-if="err" class="state err">{{ err }}</div>
+    <!-- 加载中：不遮挡首屏，图表容器尚未挂载时先显示占位 -->
+    <div v-if="loading" class="state">
+      <span class="spin"></span> 加载分时数据…
+    </div>
+    <!-- 加载失败：给出原因并允许重试 -->
+    <div v-else-if="err" class="state err">
+      <span>{{ err }}</span>
+      <button class="retry" @click="load(pageOffset)">重试</button>
+    </div>
+    <!-- 空数据：该标的在所选时间段无分时 -->
+    <div v-else-if="data && !data.days.length" class="state empty">
+      该标的暂无分时数据
+      <button v-if="pageOffset > 0" class="retry" @click="load(0)">回到最近</button>
+    </div>
     <div v-else-if="data" ref="chartEl" class="chart"></div>
   </div>
 </template>
 
 <script setup>
 /**
- * 连续分时（同花顺多日分时式）：把本地**所有**有分时的交易日按时间顺序
- * 拼接成一条价格折线——
- * - 价格线按「当日收盘 vs 当日昨收」的涨跌逐日分段红/绿（visualMap piecewise）
- * - 每个交易日之间画竖分隔线，横轴只在日边界显示日期刻度
- * - 均价线（当日VWAP）逐日重置，黄色细线
- * - 底部成交量副图，逐分钟红/绿
- * - 横轴等距（交易分钟连续，午休不留空档），与同花顺多日分时一致
- * 内嵌在主图区域展示（非弹窗）：外层用 v-if 切换本组件与 KlineChart。
+ * 连续分时（同花顺多日分时式）：把分片的**最多 10 个交易日**按时间顺序拼接成一条折线。
+ *
+ * 性能口径（2026-12-04 改造）：
+ * - 不再一次性拉取全部交易日（曾达 196 天 / 4.7 万点 / 1.8MB，首屏卡死）。
+ * - 每次只向后端取一页（默认 10 天 ≈ 2200 点 / 90KB），翻页时**替换**数据，
+ *   窗口始终 ≤10 日，非可见数据不驻留内存、旧 ECharts 实例先 dispose 再重建。
+ * - 加载在 nextTick 之后发起，loading 占位先渲染，不阻塞首屏与交互。
+ *
+ * 展示口径保持不变：价格逐日按「当日收盘 vs 昨收」红绿分段、日间隔线、黄色均价线、
+ * 逐分钟红绿量柱、dataZoom 拖动/滚轮缩放、悬浮提示；所有数值原样来自后端（无重采样）。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import * as echarts from 'echarts';
-import { getIntradayAll } from '../api';
+import { getIntradayWindow } from '../api';
 import { fmtAmount, fmtVol } from '../utils/indicator';
 import { chartPalette } from '../utils/theme.js';
+
+const WINDOW_DAYS = 10;      // 单页交易日上限，前后端一致
+const DEFAULT_VISIBLE = 5;   // 默认视窗最近 N 日
 
 const props = defineProps({
   code: String,
@@ -52,13 +85,20 @@ const pal = computed(() => chartPalette(props.theme));
 const data = ref(null);
 const loading = ref(false);
 const err = ref('');
+const pageOffset = ref(0);   // 当前页：0=最新，越大越早
+const totalDays = ref(0);    // 后端报告的总交易日数
+const hasMore = ref(false);  // 更早是否还有数据
 const chartEl = ref(null);
+
 let chart = null;
 let ro = null;
-let lastBounds = [];   // 各交易日起始索引（调试接口用）
-let lastLen = 0;       // 拼接后总点数（调试接口用）
+let ds = null;             // 当前数据集（供 dataZoom 回调按可见窗口重算 Y 轴）
+let lastBounds = [];       // 各交易日起始索引（调试/回归接口用）
+let lastLen = 0;           // 拼接后总点数
+let reqSeq = 0;            // 请求序号，防止切标的/翻页竞态覆盖
+let yRaf = 0;              // Y 轴范围更新节流
 
-/** 区间涨跌：最后一日收盘 vs 首日昨收 */
+/** 区间涨跌：当前页最后一日收盘 vs 第一日昨收 */
 const totalChg = computed(() => {
   const d = data.value;
   if (!d || !d.days.length) return null;
@@ -81,15 +121,15 @@ function f(v) {
   return v == null ? '-' : v < 5 ? v.toFixed(3) : v.toFixed(2);
 }
 
-/** 把所有交易日拼接成 ECharts 数据集 */
+/** 把当前页交易日拼接成 ECharts 数据集（节点数组引用后端原始 points，不改写数值） */
 function buildDataset(days) {
-  const xLabels = [];   // 每分钟刻度文案（HH:MM）
+  const xLabels = [];
   const prices = [];
   const avgs = [];
   const vols = [];
-  const tips = [];      // 每点 tooltip 元信息
-  const bounds = [];    // 每个交易日的起始索引
-  const pieces = [];    // 价格线分段配色 [起始索引, 结束索引, 颜色]
+  const tips = [];
+  const bounds = [];
+  const pieces = [];
 
   days.forEach((day, di) => {
     bounds.push(prices.length);
@@ -125,14 +165,12 @@ function buildDataset(days) {
     });
   });
 
-  // 日分隔竖线（从第二个交易日起，画在前一日最后一根处）
-  const sepLines = bounds.slice(1).map((b, i) => ({
+  const sepLines = bounds.slice(1).map((b) => ({
     xAxis: b - 1,
     lineStyle: { color: pal.value.sep, type: 'dashed', width: 1 },
     label: { show: false },
   }));
 
-  // 横轴只在日边界显示日期
   const dateAt = (idx) => {
     for (let i = bounds.length - 1; i >= 0; i--) {
       if (idx >= bounds[i]) return days[i].date.slice(5);
@@ -144,6 +182,45 @@ function buildDataset(days) {
   return { xLabels, prices, avgs, vols, tips, bounds, pieces, sepLines, boundSet, dateAt };
 }
 
+/**
+ * 按当前 dataZoom 可见窗口计算价格轴范围——这是「曲线波动被压缩」的根治点。
+ * 旧实现 axis 用全量数据算 min/max（filterMode:none 时 ECharts 不按窗口重算），
+ * 窗口只显示 5 日但轴按 10 日全跨度，导致弧度变小。这里显式按可见区间求 min/max。
+ */
+function calcYRange(s, e) {
+  if (!ds) return null;
+  const loIdx = Math.max(0, Math.floor(s));
+  const hiIdx = Math.min(lastLen - 1, Math.ceil(e));
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let i = loIdx; i <= hiIdx; i++) {
+    const p = ds.prices[i];
+    const a = ds.avgs[i];
+    if (p != null) { if (p < lo) lo = p; if (p > hi) hi = p; }
+    if (a != null) { if (a < lo) lo = a; if (a > hi) hi = a; }
+  }
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return null;
+  if (hi === lo) { lo -= 0.01; hi += 0.01; }
+  // 价格越低的小额标的留更大相对 padding，避免贴边；高价股留小 padding 保留波动细节
+  const pad = Math.max((hi - lo) * 0.10, hi * 0.002);
+  return { min: +(lo - pad).toFixed(3), max: +(hi + pad).toFixed(3) };
+}
+
+/** dataZoom 变化时同步价格轴到当前可见窗口（rAF 节流，拖动不卡） */
+function syncY() {
+  if (!chart || !ds) return;
+  const dz = chart.getOption()?.dataZoom?.[0];
+  if (!dz) return;
+  let s = dz.startValue;
+  let e = dz.endValue;
+  if (s == null || e == null) {
+    s = (dz.start / 100) * lastLen;
+    e = (dz.end / 100) * lastLen;
+  }
+  const r = calcYRange(s, e);
+  if (r) chart.setOption({ yAxis: [{ min: r.min, max: r.max }] }, { lazyUpdate: true });
+}
+
 function render() {
   const d = data.value;
   if (!d || !chartEl.value) return;
@@ -152,14 +229,15 @@ function render() {
   chart = echarts.init(chartEl.value);
   const p = pal.value;
 
-  const ds = buildDataset(d.days);
+  ds = buildDataset(d.days);
   lastBounds = ds.bounds;
   lastLen = ds.prices.length;
 
-  // 默认只显示最近 5 个交易日（不足 5 日则显示全部）：用 dataZoom 的索引窗口实现
-  const recentN = Math.min(5, d.days.length);
-  const startIdx = ds.bounds[d.days.length - recentN]; // 最近 N 日中第一日的起始索引
-  const endIdx = ds.prices.length - 1;
+  // 默认只显示最近 DEFAULT_VISIBLE 个交易日（不足则全部）
+  const recentN = Math.min(DEFAULT_VISIBLE, d.days.length);
+  const startIdx = ds.bounds[d.days.length - recentN];
+  const endIdx = lastLen - 1;
+  const yr = calcYRange(startIdx, endIdx);
 
   chart.setOption({
     animation: false,
@@ -180,12 +258,11 @@ function render() {
       },
     },
     axisPointer: { link: [{ xAxisIndex: 'all' }], label: { backgroundColor: p.crossBg, fontSize: 10 } },
-    // 交互：inside 支持拖动平移 + 滚轮缩放 + Shift+滚轮横向滚动；slider 提供可拖拽的概览条
     dataZoom: [
       {
         type: 'inside',
         xAxisIndex: [0, 1],
-        filterMode: 'none', // 不重排数据：category label 用原始索引，dateAt 映射才正确
+        filterMode: 'none',
         startValue: startIdx,
         endValue: endIdx,
         zoomOnMouseWheel: true,
@@ -242,10 +319,11 @@ function render() {
     yAxis: [
       {
         scale: true,
+        min: yr ? yr.min : undefined,
+        max: yr ? yr.max : undefined,
         gridIndex: 0,
         position: 'left',
-        splitNumber: 5,
-        boundaryGap: ['6%', '6%'],
+        splitNumber: 6,
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: { color: p.axisText, fontSize: 10, formatter: (v) => (v < 5 ? v.toFixed(3) : v.toFixed(2)) },
@@ -261,7 +339,6 @@ function render() {
       },
     ],
     visualMap: {
-      // 价格线逐日红/绿分段
       show: false,
       dimension: 0,
       seriesIndex: 0,
@@ -294,62 +371,94 @@ function render() {
       { name: '成交量', type: 'bar', xAxisIndex: 1, yAxisIndex: 1, data: ds.vols, barWidth: '60%' },
     ],
   });
+
+  // 可见窗口变化 → Y 轴跟随重算（拖动/缩放时曲线始终充分展开）
+  chart.on('dataZoom', () => {
+    if (yRaf) return;
+    yRaf = requestAnimationFrame(() => { yRaf = 0; syncY(); });
+  });
+
   ro = new ResizeObserver(() => chart && chart.resize());
   ro.observe(chartEl.value);
 }
 
-async function load() {
+/** 加载一页；offset 变化即替换整页数据，窗口始终 ≤ WINDOW_DAYS 个交易日 */
+async function load(offset = 0) {
+  const code = props.code;
+  if (!code) return;
+  const seq = ++reqSeq;
+  // 先释放旧数据与旧图表，避免非可见数据持续占内存
+  ds = null;
+  lastBounds = [];
+  lastLen = 0;
+  if (ro) { ro.disconnect(); ro = null; }
+  if (chart) { chart.dispose(); chart = null; }
   data.value = null;
   err.value = '';
-  if (!props.code) return;
   loading.value = true;
+  // 让 loading 占位先绘制，再发起异步请求，不阻塞首屏与交互
+  await nextTick();
   try {
-    data.value = await getIntradayAll(props.code);
+    const res = await getIntradayWindow(code, offset, WINDOW_DAYS);
+    if (seq !== reqSeq || props.code !== code) return; // 竞态：已被更新请求取代
+    pageOffset.value = offset;
+    totalDays.value = res.total || 0;
+    hasMore.value = !!res.hasMore;
+    data.value = res;
   } catch (e) {
+    if (seq !== reqSeq || props.code !== code) return;
     err.value = e.message || '加载失败';
   } finally {
-    loading.value = false;
+    if (seq === reqSeq) loading.value = false;
   }
-  if (data.value) {
+  if (data.value && seq === reqSeq) {
     await nextTick();
     render();
   }
 }
 
-// 内嵌模式：挂载即加载；切换标的时重新拉该股的分时
-watch(() => props.code, load);
-// 主题切换：ECharts 实例需要按新调色板重建
+// 挂载后延迟到下一帧再拉数据；切标的回到最新一页
+watch(() => props.code, () => load(0));
 watch(() => props.theme, () => nextTick(render));
-onMounted(load);
+onMounted(() => nextTick(() => load(0)));
 
 onBeforeUnmount(() => {
+  reqSeq++;
+  if (yRaf) cancelAnimationFrame(yRaf);
   if (ro) ro.disconnect();
   if (chart) chart.dispose();
+  ds = null;
+  data.value = null;
 });
 
-/** 只读调试接口：当前 dataZoom 窗口，供自动化回归断言默认最近5日与交互 */
+/** 只读调试接口：当前 dataZoom 窗口 + 分片状态，供自动化回归断言 */
 defineExpose({
   getZoomWindow: () => {
     const dz = chart && chart.getOption() && chart.getOption().dataZoom;
     if (!dz || !dz.length) return null;
     const z = dz[0];
+    const days = data.value ? data.value.days : [];
+    const dateOf = (idx) => {
+      let date = days.length ? days[0].date : '';
+      for (let i = lastBounds.length - 1; i >= 0; i--) {
+        if (idx >= lastBounds[i]) { date = days[i].date; break; }
+      }
+      return date.slice(5);
+    };
+    const yAxis = chart.getOption().yAxis?.[0] || {};
     return {
       start: z.start, end: z.end, startValue: z.startValue, endValue: z.endValue,
-      total: data.value ? data.value.days.length : 0,
+      total: days.length,
+      totalDays: totalDays.value,
+      offset: pageOffset.value,
+      hasMore: hasMore.value,
       bounds: [...lastBounds], len: lastLen,
-      visibleDates: (() => {
-        const days = data.value ? data.value.days : [];
-        const dateOf = (idx) => {
-          let date = days.length ? days[0].date : '';
-          for (let i = lastBounds.length - 1; i >= 0; i--) {
-            if (idx >= lastBounds[i]) { date = days[i].date; break; }
-          }
-          return date.slice(5);
-        };
-        return `${dateOf(z.startValue)} ~ ${dateOf(z.endValue)}`;
-      })(),
+      yMin: yAxis.min, yMax: yAxis.max,
+      visibleDates: `${dateOf(z.startValue)} ~ ${dateOf(z.endValue)}`,
     };
   },
+  getState: () => ({ loading: loading.value, err: err.value, empty: !!data.value && !data.value.days.length }),
+  loadPage: (offset) => load(offset),
 });
 </script>
 
@@ -375,9 +484,7 @@ defineExpose({
   background: var(--panel-2);
 }
 
-.spacer {
-  flex: 1;
-}
+.spacer { flex: 1; }
 
 .zoom-hint {
   font-size: 11px;
@@ -389,43 +496,38 @@ defineExpose({
   white-space: nowrap;
 }
 
+.page,
 .back {
   padding: 4px 10px;
   font-size: 12px;
   color: var(--text-dim);
   background: var(--panel-3);
-  border: 1px solid #262d3d;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   cursor: pointer;
+  white-space: nowrap;
 }
+.page:hover:not(:disabled),
 .back:hover {
-  color: #fff;
+  color: var(--text-strong);
   border-color: var(--accent);
 }
-
-.title {
-  color: var(--text-strong);
-  font-weight: 600;
+.page:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
-.code {
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.dim {
-  color: var(--text-dim);
-  font-size: 12px;
-}
+.title { color: var(--text-strong); font-weight: 600; }
+.code { color: var(--muted); font-size: 12px; }
+.dim { color: var(--text-dim); font-size: 12px; }
 
 .range {
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-
-.range.up { color: #ef4444; }
-.range.down { color: #22c55e; }
+.range.up { color: var(--up); }
+.range.down { color: var(--down); }
 
 .state {
   flex: 1;
@@ -433,13 +535,33 @@ defineExpose({
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 10px;
   color: var(--muted);
   font-size: 13px;
 }
+.state.err { color: var(--warn-text, #b45309); }
+.state.empty { color: var(--text-dim); }
 
-.state.err {
-  color: #f0a05a;
+.retry {
+  padding: 3px 10px;
+  font-size: 12px;
+  color: var(--accent);
+  background: var(--panel-3);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  cursor: pointer;
 }
+.retry:hover { background: var(--hover-bg); }
+
+.spin {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
 
 .chart {
   flex: 1;

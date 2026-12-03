@@ -6,6 +6,7 @@
  *   GET /api/kline?code=&period=&limit=          [[t,o,c,h,l,v], ...]
  *   GET /api/intraday?code=&date=                当日分时
  *   GET /api/intraday/dates?code=                该标的可用的分时日期
+ *   GET /api/intraday/window?code=&offset=&limit= 连续分时分片（每页≤10交易日，offset越大越早）
  *   GET /api/quote?code=                         个股快照（侧边栏用，纯本地计算）
  *   GET /api/float_shares?code=                  A股流通股本（换手率分母，腾讯源+缓存）
  *
@@ -147,7 +148,19 @@ function handle(url, res) {
     return send(res, { code: id, dates: store.intradayDates(id) });
   }
 
-  // 连续分时：所有有分时的交易日拼接（同花顺多日分时式）
+  // 连续分时**分片**：?code=&offset=0&limit=10（offset=0 最新一段，越大越早）
+  // 前端同一时刻只保留 ≤10 个交易日，避免 190+ 天一次性加载卡死；口径与 /all 一致
+  if (p === '/api/intraday/window') {
+    const id = (q.get('code') || '').trim();
+    if (!store.getIdSet().has(id)) return fail(res, `未知代码 ${id}`, 404);
+    const offset = Math.max(0, +(q.get('offset') || 0) || 0);
+    const limit = Math.max(1, Math.min(60, +(q.get('limit') || 10) || 10));
+    const win = store.intradayWindow(id, offset, limit);
+    if (!win || !win.days.length) return fail(res, `${id} 暂无分时数据`, 404);
+    return send(res, win);
+  }
+
+  // 连续分时：所有有分时的交易日拼接（同花顺多日分时式，兼容旧调用）
   if (p === '/api/intraday/all') {
     const id = (q.get('code') || '').trim();
     if (!store.getIdSet().has(id)) return fail(res, `未知代码 ${id}`, 404);

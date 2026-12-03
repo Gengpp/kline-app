@@ -521,7 +521,7 @@ function intraday(code, date) {
   return { period: node.period, points: node.points };
 }
 
-/** 连续分时视图：把该标的**所有**有分时的交易日按时间顺序拼接 */
+/** 连续分时视图：把该标的**所有**有分时的交易日按时间顺序拼接（保留兼容，前端已改用 intradayWindow 分片） */
 function intradayAll(code) {
   const days = [];
   for (const d of intradayDates(code)) {
@@ -530,6 +530,33 @@ function intradayAll(code) {
     days.push({ date: d, period: node.period, prevClose: prevClose(code, d), points: node.points });
   }
   return { days };
+}
+
+/**
+ * 连续分时**分片**加载：按交易日分页，避免单股 190+ 天 / 4 万+ 点一次性压垮前端。
+ * @param {string} code  标的代码
+ * @param {number} offset 页号：0=最新一段，1=往前翻一段（更早）
+ * @param {number} limit  每页交易日数（前端固定 10）
+ * @returns {{days, total, offset, limit, hasMore}|null} 无分时数据返回 null
+ *
+ * 数据口径与 intradayAll 完全一致：points 原样、prevClose 同函数、按日期升序；
+ * 仅按切片范围返回，不做任何聚合/降采样/数值改写。
+ */
+function intradayWindow(code, offset = 0, limit = 10) {
+  const dates = intradayDates(code);
+  if (!dates.length) return null;
+  const size = Math.max(1, Math.min(60, +limit || 10));
+  const page = Math.max(0, +offset || 0);
+  const end = dates.length - page * size;          // 最新一页 end=dates.length
+  const start = Math.max(0, end - size);
+  const slice = end > 0 ? dates.slice(start, end) : [];
+  const days = [];
+  for (const d of slice) {
+    const node = intraday(code, d);
+    if (!node || !node.points || !node.points.length) continue;
+    days.push({ date: d, period: node.period, prevClose: prevClose(code, d), points: node.points });
+  }
+  return { days, total: dates.length, offset: page, limit: size, hasMore: start > 0 };
 }
 
 /** 某交易日的前一交易日收盘价（分时图基准） */
@@ -546,6 +573,6 @@ module.exports = {
   A_PERIODS, E_PERIODS,
   loadWatchlist, getIdSet, getItem, quote,
   kline, hasPeriod,
-  buildIntradayIndex, intraday, intradayAll, intradayDates, prevClose,
+  buildIntradayIndex, intraday, intradayAll, intradayWindow, intradayDates, prevClose,
   get stat() { return intradayStat; },
 };
