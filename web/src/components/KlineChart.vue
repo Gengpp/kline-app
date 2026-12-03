@@ -1273,6 +1273,8 @@ watch(
 /** 只读调试接口：当前柱宽（缩放程度），供自动化回归断言跨标的保持 */
 defineExpose({
   getBarSpace: () => curBarSpace,
+  /** 图表实例（供回归/探针运行时 setStyles 预览） */
+  getChart: () => chart,
   /** 只读：当前窗口最高/最低 label 的实际颜色，供回归断言「最红最绿」 */
   getPriceMark: () => {
     const s = chart && chart.getStyles && chart.getStyles();
@@ -1333,6 +1335,23 @@ defineExpose({
 .chart {
   width: 100%;
   height: 100%;
+  position: relative;
+}
+
+/* 主图顶部信息条底色面板：位于 canvas 之下（::before 先于定位子元素绘制），
+   让「代码/周期 + 开高低收 + MA图例」与下方K线区用颜色区分开。
+   右侧留出价格轴宽度（RIGHT_PAD=76），高度盖住三行文字。 */
+.chart::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 76px;
+  height: 64px;
+  background: var(--tip-panel-bg);
+  border-bottom: 1px solid var(--tip-panel-border);
+  border-radius: 0 0 6px 0;
+  pointer-events: none;
 }
 
 /* 筹码峰叠加层：不拦截鼠标事件，让十字光标/缩放照常作用到 K 线 */

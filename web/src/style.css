@@ -22,6 +22,9 @@
   --active-bg: #dbeafe;
   --chip-bg: rgba(255, 255, 255, 0.86);
   --dialog-bg: rgba(255, 255, 255, 0.96);
+  /* K线主图顶部信息条（标题/开高低收/MA图例）底色：与K线区背景明显区分 */
+  --tip-panel-bg: rgba(226, 232, 240, 0.95);
+  --tip-panel-border: rgba(37, 99, 235, 0.30);
   --panel-border: rgba(225, 29, 29, 0.45);
   --warn-text: #8a5a00;
   --warn-border: #e3c25e;
@@ -53,6 +56,8 @@
   --active-bg: #1d2637;
   --chip-bg: rgba(16, 20, 28, 0.62);
   --dialog-bg: rgba(20, 24, 33, 0.92);
+  --tip-panel-bg: rgba(28, 37, 59, 0.92);
+  --tip-panel-border: rgba(59, 130, 246, 0.35);
   --panel-border: rgba(239, 68, 68, 0.45);
   --warn-text: #e5d8a8;
   --warn-border: #5a4d1e;
