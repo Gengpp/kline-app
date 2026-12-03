@@ -22,9 +22,16 @@
         </div>
         <div class="spacer" />
         <div class="meta">
+          <span class="fresh" :class="freshCls" :title="freshTitle">
+            <i class="dot" />数据 {{ freshText }}
+          </span>
+          <span class="sep">·</span>
           <span class="bench">基准交易日 {{ benchDate }}</span>
           <span class="sep">·</span>
           <span>范围 {{ rangeText }}</span>
+          <label class="autoref" title="交易时段每 30 秒自动刷新侧栏价格与个股快照">
+            <input v-model="autoRefresh" type="checkbox" />自动刷新
+          </label>
         </div>
       </header>
 
@@ -244,14 +251,14 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import StockList from './components/StockList.vue';
 import KlineChart from './components/KlineChart.vue';
 import IntradayDialog from './components/IntradayDialog.vue';
 import MultiDayIntraday from './components/MultiDayIntraday.vue';
 import SidePanel from './components/SidePanel.vue';
-import { getFloatShares, getIntradayDates, getKline, getKlineFq, getQuote, getWatchlist } from './api';
+import { getFloatShares, getHealth, getIntradayDates, getKline, getKlineFq, getQuote, getWatchlist } from './api';
 import { readOrderState, sortByOrder } from './utils/watchlistOrder.js';
 
 const PERIODS = [
@@ -579,7 +586,72 @@ async function loadQuote() {
   }
 }
 
+/** 数据新鲜度 + 交易时段自动刷新（30 秒一轮，仅拉轻量接口） */
+const lastUpdate = ref(null);          // 后端 data/last_update.json（采集脚本成功后写入）
+const nowTick = ref(0);                // 每 30s +1，驱动新鲜度年龄重算
+const autoRefresh = ref(localStorage.getItem('kl-app.autoRefresh') !== '0');
+watch(autoRefresh, (v) => localStorage.setItem('kl-app.autoRefresh', v ? '1' : '0'));
+
+function inTradingHours(d = new Date()) {
+  const dow = d.getDay();
+  if (dow === 0 || dow === 6) return false;
+  const hm = d.getHours() * 100 + d.getMinutes();
+  // 9:25~11:35 / 12:55~15:05（含集合竞价与收盘兜底窗口）
+  return (hm >= 925 && hm <= 1135) || (hm >= 1255 && hm <= 1505);
+}
+const isTrading = ref(inTradingHours());
+
+const freshCls = computed(() => {
+  void nowTick.value;   // 建立依赖，让年龄随 tick 重算
+  if (!lastUpdate.value) return 'unknown';
+  if (!isTrading.value) return 'ok';
+  const age = Date.now() / 1000 - (lastUpdate.value.epoch || 0);
+  if (age > 40 * 60) return 'bad';     // 收红：超 40 分钟没有新数据
+  if (age > 15 * 60) return 'warn';    // 变黄：超 15 分钟
+  return 'ok';
+});
+const freshText = computed(() => {
+  void nowTick.value;
+  if (!lastUpdate.value) return '未知';
+  // MM-DD HH:MM
+  return String(lastUpdate.value.ts || '').slice(5, 16);
+});
+const freshTitle = computed(() => {
+  if (!lastUpdate.value) return '暂无采集记录（后端尚未跑过采集脚本）';
+  const age = Math.round((nowTick.value && Date.now() / 1000 - lastUpdate.value.epoch) || 0);
+  const mins = age > 90 ? `${Math.round(age / 60)} 分钟前` : `${age} 秒前`;
+  return `分时数据更新于 ${lastUpdate.value.ts}（${mins}）${isTrading.value ? ' · 交易时段' : ' · 非交易时段'}`;
+});
+
+/** 一轮自动刷新：health（新鲜度）+ watchlist（侧栏价格）+ 当前个股快照 */
+let refreshTimer = null;
+async function refreshTick() {
+  nowTick.value++;
+  isTrading.value = inTradingHours();
+  if (!autoRefresh.value) return;
+  try {
+    const h = await getHealth();
+    lastUpdate.value = h.lastUpdate || null;
+  } catch { /* 后端重启中，忽略本轮 */ }
+  try {
+    const r = await getWatchlist();
+    items.value = r.items;
+    benchDate.value = r.benchDate;
+    // 同步 active 引用，侧栏选中态与最新价保持一致
+    if (active.value) {
+      const cur = r.items.find((i) => i.id === active.value.id);
+      if (cur) active.value = cur;
+    }
+  } catch { /* 忽略本轮 */ }
+  if (active.value && active.value.id) loadQuote();
+}
+
 onMounted(async () => {
+  try {
+    const h = await getHealth().catch(() => null);
+    if (h) lastUpdate.value = h.lastUpdate || null;
+  } catch { /* 静默 */ }
+  refreshTimer = setInterval(refreshTick, 30_000);
   try {
     const r = await getWatchlist();
     items.value = r.items;
@@ -592,6 +664,10 @@ onMounted(async () => {
   } catch (e) {
     ElMessage.error('无法连接数据服务：' + (e.message || '') + '（请确认后端已启动）');
   }
+});
+
+onBeforeUnmount(() => {
+  if (refreshTimer) clearInterval(refreshTimer);
 });
 </script>
 
@@ -677,6 +753,55 @@ onMounted(async () => {
 
 .sep {
   color: #333a4b;
+}
+
+/* 数据新鲜度徽章：ok 绿点 / warn 黄点（超 15 分钟）/ bad 红点（超 40 分钟） */
+.fresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: #171c29;
+  border: 1px solid #262d3d;
+}
+.fresh .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #4ade80;
+}
+.fresh.warn .dot {
+  background: #facc15;
+}
+.fresh.warn {
+  color: #e5d8a8;
+  border-color: #5a4d1e;
+}
+.fresh.bad .dot {
+  background: #f87171;
+  box-shadow: 0 0 4px rgba(248, 113, 113, 0.7);
+}
+.fresh.bad {
+  color: #f3b8b8;
+  border-color: #6b2b2b;
+}
+.fresh.unknown .dot {
+  background: #6b7280;
+}
+
+/* 交易时段自动刷新开关 */
+.autoref {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  user-select: none;
+}
+.autoref input {
+  accent-color: #3b82f6;
+  cursor: pointer;
+  margin: 0;
 }
 
 .controls {

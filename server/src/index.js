@@ -12,6 +12,8 @@
  * 端口：PORT 环境变量，默认 8787
  */
 const http = require('http');
+const fs = require('fs');
+const path = require('path');
 const store = require('./store');
 const fq = require('./fq');
 const floatShares = require('./floatshares');
@@ -55,12 +57,21 @@ function handle(url, res) {
   if (p === '/api/health') {
     const wl = store.loadWatchlist();
     const st = store.stat;
+    // 数据新鲜度：采集脚本成功后写 data/last_update.json（tools/intraday_fetch.py）
+    let lastUpdate = null;
+    try {
+      lastUpdate = JSON.parse(fs.readFileSync(
+        path.join(store.DATA, 'last_update.json'), 'utf8'));
+    } catch {
+      /* 尚未生成过 */
+    }
     return send(res, {
       ok: true,
       benchDate: wl.benchDate,
       stocks: wl.items.length,
       intradayLoaded: st.keys > 0,
       intradayStat: st,
+      lastUpdate,
       uptime: Math.round(process.uptime()),
     });
   }

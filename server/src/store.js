@@ -106,9 +106,54 @@ const KIND_LABEL = {
 };
 
 let watchlist = null;
+let watchlistStamp = '';
+let wlStampAt = 0;
+let wlBuiltStamp = '';
+
+/**
+ * 自选股指纹：TXT mtime + 日线目录（文件数 / 最大 mtime / 总字节）。
+ * 侧栏最新价与涨跌幅取自日线 CSV，盘中采集改了文件后要自动失效重建，
+ * 否则价格冻结在后端启动那一刻（复用分时索引的指纹方案）。
+ */
+function watchlistFingerprint() {
+  let txtM = 0;
+  try {
+    txtM = fs.statSync(TXT).mtimeMs;
+  } catch {
+    /* TXT 缺失时由读取逻辑报错 */
+  }
+  let n = 0;
+  let maxM = 0;
+  let size = 0;
+  const dir = path.join(DATA, 'kline', 'day');
+  let ents = [];
+  try {
+    ents = fs.readdirSync(dir);
+  } catch {
+    /* 目录缺失 */
+  }
+  for (const name of ents) {
+    if (!name.endsWith('.csv')) continue;
+    n++;
+    try {
+      const st = fs.statSync(path.join(dir, name));
+      if (st.mtimeMs > maxM) maxM = st.mtimeMs;
+      size += st.size;
+    } catch {
+      /* 文件消失，忽略 */
+    }
+  }
+  return `${txtM}:${n}:${maxM}:${size}`;
+}
 
 function loadWatchlist() {
-  if (watchlist) return watchlist;
+  // 指纹最多每秒算一次（230+ 个文件的 stat 不值得每个请求都做）
+  const now = Date.now();
+  if (now - wlStampAt > 1000) {
+    watchlistStamp = watchlistFingerprint();
+    wlStampAt = now;
+  }
+  if (watchlist && watchlistStamp === wlBuiltStamp) return watchlist;
   const text = fs.readFileSync(TXT, 'utf8').replace(/^\uFEFF/, '');
   const lines = text.split(/\r?\n/).filter(Boolean);
   lines.shift(); // 表头
@@ -148,6 +193,7 @@ function loadWatchlist() {
 
   const idSet = new Set(items.map((x) => x.id));
   watchlist = { items, idSet, benchDate: benchDateOf(items) };
+  wlBuiltStamp = watchlistStamp;
   return watchlist;
 }
 

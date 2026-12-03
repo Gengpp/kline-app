@@ -19,6 +19,7 @@
         size="small"
         clearable
         :prefix-icon="Search"
+        @keydown="onSearchKeydown"
       />
       <div class="chips">
         <button
@@ -44,6 +45,7 @@
           active: it.id === activeId,
           empty: !it.periods.length,
           dragging: it.id === dragId,
+          'kb-hl': kbIdx === vi,
           'drop-above': dropTarget === it.id && dropPos === 'before',
           'drop-below': dropTarget === it.id && dropPos === 'after',
         }"
@@ -368,6 +370,61 @@ function cls(it) {
  * 在**当前可见列表**（受搜索/分类过滤与用户排序影响）中切换，
  * 跳过无 K 线数据的标的；焦点在输入框或弹窗打开时不响应。
  */
+/**
+ * 搜索框内键盘导航（同花顺式）：
+ * ↑/↓ 在可见列表中移动高亮（跳过无数据的标的），Enter 选中并清空搜索，
+ * Escape 清空；不与全局 onKeydown 冲突（后者遇到 INPUT 直接忽略）。
+ */
+const kbIdx = ref(-1);
+watch([keyword, kind], () => { kbIdx.value = -1; });
+
+function scrollRowIntoView(id) {
+  requestAnimationFrame(() => {
+    const row = document.querySelector(`.side-body .row[data-id="${CSS.escape(id)}"]`);
+    if (row) row.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function onSearchKeydown(e) {
+  const visible = list.value;
+  if (e.key === 'Escape') {
+    if (keyword.value) keyword.value = '';
+    else e.target.blur?.();
+    kbIdx.value = -1;
+    e.preventDefault();
+    return;
+  }
+  if (!visible.length) return;
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    const idx = kbIdx.value >= 0 && kbIdx.value < visible.length ? kbIdx.value : 0;
+    const it = visible[idx];
+    if (!it) return;
+    emit('select', it);
+    if (!it.periods.length) return; // 无数据行：只选中高亮，不关搜索
+    keyword.value = '';
+    kbIdx.value = -1;
+    e.target.blur?.();
+    scrollRowIntoView(it.id);
+    return;
+  }
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+  e.preventDefault();
+  const dir = e.key === 'ArrowDown' ? 1 : -1;
+  let next = kbIdx.value;
+  if (next < 0 || next >= visible.length) {
+    // 起点优先当前选中行，否则从端头进入
+    const cur = visible.findIndex((x) => x.id === props.activeId);
+    next = cur >= 0 ? cur : (dir > 0 ? -1 : visible.length);
+  }
+  do {
+    next += dir;
+  } while (next >= 0 && next < visible.length && !visible[next].periods.length);
+  if (next < 0 || next >= visible.length) return;
+  kbIdx.value = next;
+  scrollRowIntoView(visible[next].id);
+}
+
 function onKeydown(e) {
   if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
   if (!props.arrowEnabled) return; // 焦点在 K 线图：方向键交给图表缩放
@@ -580,6 +637,12 @@ function signed(v) {
 
 .row.dragging {
   opacity: 0.35;
+}
+
+/* 搜索框内 ↑/↓ 的键盘高亮行 */
+.row.kb-hl {
+  background: rgba(59, 130, 246, 0.10);
+  border-left-color: rgba(59, 130, 246, 0.55);
 }
 
 /* 拖拽落点指示线 */
