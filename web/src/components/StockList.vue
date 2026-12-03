@@ -96,6 +96,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Search } from '@element-plus/icons-vue';
 import { pinyin } from 'pinyin-pro';
+import { ORDER_KEY, readOrderState, sortByOrder } from '../utils/watchlistOrder.js';
 
 const props = defineProps({
   items: { type: Array, default: () => [] },
@@ -117,23 +118,16 @@ const kinds = [
   { key: 'na', label: '指数' },
 ];
 
-const ORDER_KEY = 'kl-app-watchlist-order';
 /** 用户手动排过的 id 序列 + 显式置顶/置尾名单（localStorage 持久化） */
 const order = ref([]);
 const pinnedTop = ref([]);
 const pinnedBottom = ref([]);
 
 (function restoreState() {
-  try {
-    const v = JSON.parse(localStorage.getItem(ORDER_KEY));
-    if (v && typeof v === 'object') {
-      order.value = Array.isArray(v.order) ? v.order.filter((x) => typeof x === 'string') : [];
-      pinnedTop.value = Array.isArray(v.top) ? v.top.filter((x) => typeof x === 'string') : [];
-      pinnedBottom.value = Array.isArray(v.bottom) ? v.bottom.filter((x) => typeof x === 'string') : [];
-    }
-  } catch {
-    /* 损坏则从零开始 */
-  }
+  const v = readOrderState();
+  order.value = v.order;
+  pinnedTop.value = v.top;
+  pinnedBottom.value = v.bottom;
 })();
 
 function saveOrder() {
@@ -193,20 +187,14 @@ const filtered = computed(() => {
   });
 });
 
+const isFiltering = computed(() => keyword.value.trim() !== '' || kind.value !== 'all');
+
 /** 按用户排序输出；未排过的保持原顺序（稳定） */
 const list = computed(() => {
-  const items = filtered.value;
-  if (isFiltering.value) return items;
-  const pos = new Map(order.value.map((id, i) => [id, i]));
-  return [...items].sort((a, b) => {
-    const ia = pos.has(a.id) ? pos.get(a.id) : items.length;
-    const ib = pos.has(b.id) ? pos.get(b.id) : items.length;
-    if (ia !== ib) return ia - ib;
-    return items.indexOf(a) - items.indexOf(b);
-  });
+  if (isFiltering.value) return filtered.value;
+  return sortByOrder(filtered.value, order.value);
 });
 
-const isFiltering = computed(() => keyword.value.trim() !== '' || kind.value !== 'all');
 const canDrag = computed(() => !isFiltering.value);
 
 // ---------------- 拖拽排序 ----------------

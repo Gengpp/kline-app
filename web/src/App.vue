@@ -252,6 +252,7 @@ import IntradayDialog from './components/IntradayDialog.vue';
 import MultiDayIntraday from './components/MultiDayIntraday.vue';
 import SidePanel from './components/SidePanel.vue';
 import { getFloatShares, getIntradayDates, getKline, getKlineFq, getQuote, getWatchlist } from './api';
+import { readOrderState, sortByOrder } from './utils/watchlistOrder.js';
 
 const PERIODS = [
   { key: 'm5', label: '5分' },
@@ -583,7 +584,10 @@ onMounted(async () => {
     const r = await getWatchlist();
     items.value = r.items;
     benchDate.value = r.benchDate;
-    const first = items.value.find((i) => i.periods.length) || items.value[0];
+    // 刷新后默认选中「自选股列表按用户排序后的第一只有数据的标的」，
+    // 与侧栏展示顺序一致（置顶的排在最前，所以置顶第一只即默认打开的那只）
+    const sorted = sortByOrder(items.value, readOrderState().order);
+    const first = sorted.find((i) => i.periods.length) || sorted[0];
     if (first) onSelect(first);
   } catch (e) {
     ElMessage.error('无法连接数据服务：' + (e.message || '') + '（请确认后端已启动）');

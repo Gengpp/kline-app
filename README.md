@@ -3,7 +3,7 @@
 量化 K 线看盘工具：本地数据管道（新浪/东财/腾讯源采集 + SQLite）+ Node/Express API + Vue3/klinecharts 前端。仓库：`git@github.com:Gengpp/kline-app.git`（main 分支）。
 
 - 使用说明与界面截图：`docs/K线看盘系统说明.md`
-- UI 回归测试：`bash tools/ui_test_kline.sh`（说明见 `docs/UI回归测试说明.md`，27 用例）
+- UI 回归测试：`bash tools/ui_test_kline.sh`（说明见 `docs/UI回归测试说明.md`，28 用例）
 - 项目约定：开发完一个任务直接 commit + push；UI 改动须真实浏览器实测后再交付
 
 ---
@@ -41,6 +41,7 @@
 | 22 | 键盘逐根切柱 + 右键右移 + 锚点缩放 | 点击 K 线图后：↑/↓ 缩放、←/→ 逐根切换选中柱（越界自动滚入视野、钳制数据范围）；右键点击 → 选中柱右移一根；悬浮面板数据始终跟随选中柱；↑/↓ 缩放以悬停/选中柱为锚点（`zoomAtDataIndex`），缩放前后选中柱屏幕位置不变、面板不跳动 | 本次 | KlineChart.vue：`selectBar()` 用 `convertToPixel` 定位 + `executeAction('onCrosshairChange')` 移十字光标（内部 `notExecuteAction:true` 不回调，手动同步 hoverIdx/crossPos）；`zoomBy` 改用 `zoomAtDataIndex` 并读回实际柱宽持久化；容器 `contextmenu` preventDefault 后右移一根 | 浏览器实测：←/→ 755→754→755 逐根精确、右键 755→756、缩放 bs 8.07→10.08 面板 x=815 不变、← 连按 800 次到第 0 根；回归 26/26（用例23） |
 | 23 | 副图背景色分别配置 | 成交量区 / MACD 区各自可设背景色（工具栏「副图配色」弹层，色块+色值），持久化 `localStorage["kl-app-pane-colors"]`，刷新保持；一键恢复默认 | 本次 | klinecharts 无按 pane 配背景的 API，但 pane 容器 DIV 在透明 canvas 之下 → `chart.getDom(paneId).style.backgroundColor` 直接生效（坐标轴为独立 canvas 层不受影响）；App.vue `paneColors` + `setPaneColor/resetPaneColors` | 浏览器实测：vol=#16324a/ind=#2e1a3e 生效+落盘+刷新保持+恢复默认为空；回归 26/26（用例24） |
 | 24 | 自选股「取消置顶」 | 已置顶的行右键多出「取消置顶」；点掉后去掉「顶」徽标，位置落到**剩余置顶段之后的第一个**（无其它置顶则排第一），localStorage 同步 | 本次 | StockList.vue 新增 `unpinTop()`：从 `pinnedTop` 移除后取 `order` 中最后一个置顶标的的下标 +1 插入，不假设置顶段连续；菜单项按 `pinnedTop.includes(menu.id)` 条件渲染 | 浏览器实测：置顶 3 只头序 C,B,A → 取消中间 B → B 落到第 3 位、徽标 3→2、`ls.top` 由 3 项变 2 项且不含 B；唯一置顶取消后落第一位、徽标清零；回归 27/27（用例25） |
+| 25 | 刷新后默认选中「置顶第一只」 | 页面刷新后主图不再是后端首只（丰茂转债），而是按用户排序后的第一只有数据的标的——置顶段的第一只；无置顶时回退到原顺序第一只 | 本次 | 新增 `web/src/utils/watchlistOrder.js`（`ORDER_KEY` / `readOrderState` / `sortByOrder`），App.vue 初始化与 StockList 列表排序共用同一份，杜绝「侧栏第一行 ≠ 主图打开的」；StockList 内联排序与 restore 逻辑同步收敛到该模块 | 浏览器实测：无排序→丰茂转债；置顶特变电工→刷新主图特变电工；再置顶启明星辰→刷新主图启明星辰；清空排序→回丰茂转债；页面 0 报错 |
 
 配套改动：
 
@@ -58,7 +59,7 @@
 | 4 | 盘中实时增量 | launchd 每 5 分钟拉分时 1m/5m；三层闸门（周末/时间窗 → 交易日联网 → 拉取）+ 仅分时 + 尾根覆盖；脚本 `tools/intraday_live.sh` + `tools/install_live_scheduler.sh` |
 | 5 | 尾根覆盖修正 | `tools/intraday_fetch.py --incr` 同时间戳覆盖最新一根，避免进行中 bar 污染当日 VWAP |
 | 6 | 数据整体备份 | `tools/backup_data.sh`：./data rsync 镜像到 `/Users/jackman/Gemini/A-Kline/data`，含文件数校验，已挂进两条自动化 |
-| 7 | UI 回归测试 | `tools/ui_test_kline.sh` + `tools/ui_test_kline.cjs`：27 用例（playwright + 系统 Chrome），截图落 `data/logs/ui_test/` |
+| 7 | UI 回归测试 | `tools/ui_test_kline.sh` + `tools/ui_test_kline.cjs`：28 用例（playwright + 系统 Chrome），截图落 `data/logs/ui_test/` |
 
 ## 三、其他完成项
 
