@@ -22,7 +22,7 @@
           {{ k.label }}
         </button>
       </div>
-      <div class="hint">右键置顶/置尾，拖动排序，↑/↓ 切换个股</div>
+      <div class="hint">右键置顶/取消置顶/置尾，拖动排序<br />↑/↓ 切换个股</div>
     </div>
 
     <div class="side-body" @dragover.prevent @drop.prevent>
@@ -76,6 +76,9 @@
       >
         <button class="ctx-item" @click="pinTo('top')">
           <span class="ctx-ic">▲</span>置顶
+        </button>
+        <button v-if="pinnedTop.includes(menu.id)" class="ctx-item" @click="unpinTop">
+          <span class="ctx-ic">△</span>取消置顶
         </button>
         <button class="ctx-item" @click="pinTo('bottom')">
           <span class="ctx-ic">▼</span>置尾
@@ -297,7 +300,7 @@ const menu = reactive({ show: false, x: 0, y: 0, id: '' });
 function openMenu(e, it) {
   const M = 6;
   menu.x = Math.min(e.clientX, window.innerWidth - 150);
-  menu.y = Math.min(e.clientY, window.innerHeight - 130 - M);
+  menu.y = Math.min(e.clientY, window.innerHeight - 162 - M);
   menu.id = it.id;
   menu.show = true;
 }
@@ -316,6 +319,27 @@ function pinTo(where) {
     : pinnedTop.value.filter((x) => x !== id);
   pinnedBottom.value = where === 'bottom' ? [...pinnedBottom.value.filter((x) => x !== id), id]
     : pinnedBottom.value.filter((x) => x !== id);
+  saveOrder();
+}
+
+/**
+ * 取消置顶：去掉「顶」标记，并把标的放到**剩余置顶段之后的第一个位置**。
+ * 直接以 order 里最后一个置顶标的的下标 +1 定位，不假设置顶段一定连续；
+ * 若已无其它置顶标的，则落到列表第一位。
+ */
+function unpinTop() {
+  const id = menu.id;
+  closeMenu();
+  if (!id) return;
+  pinnedTop.value = pinnedTop.value.filter((x) => x !== id);
+  const rest = order.value.filter((x) => x !== id);
+  let at = 0;
+  for (const pid of pinnedTop.value) {
+    const i = rest.indexOf(pid);
+    if (i >= 0) at = Math.max(at, i + 1);
+  }
+  rest.splice(at, 0, id);
+  order.value = rest;
   saveOrder();
 }
 
