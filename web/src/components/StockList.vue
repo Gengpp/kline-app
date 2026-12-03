@@ -1,8 +1,17 @@
 <template>
-  <aside class="sidebar" @mousedown="emit('focus-list')">
+  <aside class="sidebar" :class="{ collapsed: folded }" @mousedown="emit('focus-list')">
+    <!-- 折叠态：只留一条竖栏，点任意处展开（同花顺式） -->
+    <div v-if="folded" class="rail" title="展开自选股" @click="setFolded(false)">
+      <span class="rail-btn">›</span>
+      <span class="rail-text">自选股</span>
+      <span class="rail-count num">{{ items.length }}</span>
+    </div>
+
+    <template v-else>
     <div class="side-head">
       <div class="title">
-        自选股 <span class="count">{{ items.length }}</span>
+        <span class="title-t">自选股 <span class="count">{{ items.length }}</span></span>
+        <button class="tbtn" title="收起自选股" @click.stop="setFolded(true)">‹</button>
       </div>
       <el-input
         v-model="keyword"
@@ -66,6 +75,7 @@
       </div>
       <div v-if="!list.length" class="none">没有匹配的标的</div>
     </div>
+    </template>
 
     <!-- 右键菜单 -->
     <teleport to="body">
@@ -108,6 +118,14 @@ const emit = defineEmits(['select', 'focus-list']);
 
 const keyword = ref('');
 const kind = ref('all');
+
+// ---------------- 折叠（同花顺式：收成一条竖栏，localStorage 记忆） ----------------
+const FOLD_KEY = 'list.collapsed';
+const folded = ref(localStorage.getItem(FOLD_KEY) === '1');
+function setFolded(v) {
+  folded.value = v;
+  localStorage.setItem(FOLD_KEY, v ? '1' : '0');
+}
 
 const kinds = [
   { key: 'all', label: '全部' },
@@ -399,6 +417,47 @@ function signed(v) {
   flex-direction: column;
   background: var(--panel);
   border-right: 1px solid var(--border);
+  transition: width 0.16s ease, flex-basis 0.16s ease;
+}
+
+.sidebar.collapsed {
+  width: 30px;
+  flex: 0 0 30px;
+}
+
+/* 折叠后的一条竖栏 */
+.rail {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding-top: 10px;
+  cursor: pointer;
+  color: var(--muted);
+  user-select: none;
+}
+
+.rail:hover {
+  color: #c8ccd6;
+  background: #171b26;
+}
+
+.rail-btn {
+  font-size: 15px;
+  line-height: 1;
+}
+
+.rail-text {
+  writing-mode: vertical-rl;
+  font-size: 11px;
+  letter-spacing: 2px;
+}
+
+.rail-count {
+  font-size: 10px;
+  color: #4e5566;
+  writing-mode: vertical-rl;
 }
 
 .side-head {
@@ -413,7 +472,34 @@ function signed(v) {
   margin-bottom: 8px;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 6px;
+}
+
+.title-t {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.tbtn {
+  width: 22px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  line-height: 1;
+  color: #8b93a5;
+  background: #1b2130;
+  border: 1px solid #262d3d;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.tbtn:hover {
+  color: #fff;
+  border-color: #3b82f6;
+  background: #1e2734;
 }
 
 .count {

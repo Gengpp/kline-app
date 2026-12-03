@@ -680,12 +680,14 @@ onMounted(async () => {
 }
 
 .controls {
-  height: 44px;
-  flex: 0 0 44px;
+  min-height: 44px;
+  flex: 0 0 auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  padding: 0 16px;
+  gap: 6px 14px;
+  padding: 5px 16px;
   border-bottom: 1px solid var(--border);
   background: var(--panel-2);
 }
@@ -693,6 +695,7 @@ onMounted(async () => {
 .periods,
 .ind {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
@@ -711,6 +714,8 @@ onMounted(async () => {
   border: 1px solid #262d3d;
   border-radius: 4px;
   cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
   transition: all 0.12s;
 }
 

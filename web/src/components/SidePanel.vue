@@ -1,5 +1,15 @@
 <template>
-  <aside class="side" :class="{ collapsed }">
+  <aside class="side" :class="{ collapsed, resizing }" :style="sideStyle">
+    <!-- 左缘拖拽条：拖动改宽度，双击恢复默认 -->
+    <div
+      v-if="!collapsed"
+      class="grip"
+      :class="{ on: resizing }"
+      title="拖动调整信息栏宽度（双击恢复 300px）"
+      @mousedown.prevent="startResize"
+      @dblclick="resetWidth"
+    />
+
     <!-- 折叠态：只留一条竖条 -->
     <div v-if="collapsed" class="rail" @click="collapsed = false" title="展开信息栏">
       <span class="rail-btn">‹</span>
@@ -169,7 +179,7 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 
 const props = defineProps({
@@ -185,6 +195,69 @@ defineEmits(['refresh', 'open-intraday']);
 // 折叠状态持久化，刷新页面后保持
 const collapsed = ref(localStorage.getItem('side.collapsed') === '1');
 watch(collapsed, (v) => localStorage.setItem('side.collapsed', v ? '1' : '0'));
+
+// ---------------- 宽度可拖拽（左缘 grip） ----------------
+const W_KEY = 'side.width';
+const MIN_W = 240;
+const MAX_W = 620;
+const DEF_W = 300;
+
+function clampW(v) {
+  // 上限同时受窗口宽度约束，保证主图至少留 520px
+  const cap = Math.max(MIN_W, Math.min(MAX_W, window.innerWidth - 520));
+  return Math.round(Math.min(cap, Math.max(MIN_W, v)));
+}
+
+const width = ref(DEF_W);
+(function restoreWidth() {
+  const v = Number(localStorage.getItem(W_KEY));
+  if (Number.isFinite(v) && v >= MIN_W) width.value = clampW(v);
+})();
+
+const resizing = ref(false);
+const sideStyle = computed(() =>
+  collapsed.value ? {} : { width: width.value + 'px', flexBasis: width.value + 'px' }
+);
+
+let startX = 0;
+let startW = 0;
+
+function startResize(e) {
+  if (collapsed.value) return;
+  resizing.value = true;
+  startX = e.clientX;
+  startW = width.value;
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', endResize);
+  document.body.style.cursor = 'col-resize';
+  document.body.style.userSelect = 'none';
+}
+
+function onMove(e) {
+  // 面板在右侧：鼠标向左移 → 宽度增加
+  width.value = clampW(startW + (startX - e.clientX));
+}
+
+function endResize() {
+  resizing.value = false;
+  window.removeEventListener('mousemove', onMove);
+  window.removeEventListener('mouseup', endResize);
+  document.body.style.cursor = '';
+  document.body.style.userSelect = '';
+  localStorage.setItem(W_KEY, String(width.value));
+}
+
+function resetWidth() {
+  width.value = DEF_W;
+  localStorage.setItem(W_KEY, String(DEF_W));
+}
+
+onBeforeUnmount(() => {
+  window.removeEventListener('mousemove', onMove);
+  window.removeEventListener('mouseup', endResize);
+  document.body.style.cursor = '';
+  document.body.style.userSelect = '';
+});
 
 const cls = computed(() => {
   const v = props.quote?.last?.changePct;
@@ -320,7 +393,40 @@ async function copyCode() {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  position: relative;
   transition: flex-basis 0.16s ease, width 0.16s ease;
+}
+
+/* 拖拽时关掉过渡，否则跟随鼠标会有延迟感 */
+.side.resizing {
+  transition: none;
+}
+
+/* 左缘拖拽条：默认不可见，悬停/拖拽时亮一条 2px 蓝线 */
+.grip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  z-index: 6;
+  cursor: col-resize;
+}
+
+.grip::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: transparent;
+  transition: background 0.12s;
+}
+
+.grip:hover::after,
+.grip.on::after {
+  background: var(--accent);
 }
 
 .side.collapsed {
@@ -382,7 +488,7 @@ async function copyCode() {
   display: grid;
   place-items: center;
   font-size: 13px;
-  color: var(--muted);
+  color: #8b93a5;
   background: transparent;
   border: 1px solid transparent;
   border-radius: 3px;
