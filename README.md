@@ -60,6 +60,7 @@
 | 5 | 尾根覆盖修正 | `tools/intraday_fetch.py --incr` 同时间戳覆盖最新一根，避免进行中 bar 污染当日 VWAP |
 | 6 | 数据整体备份 | `tools/backup_data.sh`：./data rsync 镜像到 `/Users/jackman/Gemini/A-Kline/data`，含文件数校验，已挂进两条自动化 |
 | 7 | UI 回归测试 | `tools/ui_test_kline.sh` + `tools/ui_test_kline.cjs`：28 用例（playwright + 系统 Chrome），截图落 `data/logs/ui_test/` |
+| 8 | 分时量额口径修复 + 索引自动失效 | 东财成交量按品种换算（股票 ×100 / 转债 ×10 / 指数 ×1）+ 量额比自校准；`tools/fix_intraday_units.py` 修历史（带日线量校验与回滚）；后端分时索引改为按 `data/intraday/` 目录指纹失效，采集完成刷新即可见 |
 
 ## 三、其他完成项
 

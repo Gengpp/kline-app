@@ -361,9 +361,50 @@ function quote(id) {
  */
 let intradayIndex = null;
 let intradayStat = { '1m': 0, '5m': 0, keys: 0, ms: 0 };
+let intradayStamp = '';
+let builtStamp = '';
+let stampAt = 0;
+
+/**
+ * 分时数据目录指纹：文件名数 + 最大 mtime + 总字节。
+ * 采集脚本（盘中每 5 分钟增量）跑完会改文件，靠它让索引自动失效，
+ * 不必再重启后端才能看到新的分时数据。
+ */
+function intradayFingerprint() {
+  let n = 0;
+  let maxM = 0;
+  let size = 0;
+  for (const period of ['1m', '5m']) {
+    const dir = path.join(DATA, 'intraday', period);
+    let ents = [];
+    try {
+      ents = fs.readdirSync(dir);
+    } catch {
+      continue;
+    }
+    for (const name of ents) {
+      if (!name.endsWith('.csv')) continue;
+      n++;
+      try {
+        const st = fs.statSync(path.join(dir, name));
+        if (st.mtimeMs > maxM) maxM = st.mtimeMs;
+        size += st.size;
+      } catch {
+        /* 文件消失，忽略 */
+      }
+    }
+  }
+  return `${n}:${maxM}:${size}`;
+}
 
 function buildIntradayIndex() {
-  if (intradayIndex) return intradayIndex;
+  // 指纹最多每秒算一次（460+ 个文件的 stat 不值得每个请求都做）
+  const now = Date.now();
+  if (now - stampAt > 1000) {
+    intradayStamp = intradayFingerprint();
+    stampAt = now;
+  }
+  if (intradayIndex && intradayStamp === builtStamp) return intradayIndex;
   const t0 = Date.now();
   const idx = new Map();
   intradayStat = { '1m': 0, '5m': 0, keys: 0, ms: 0 };
@@ -415,6 +456,7 @@ function buildIntradayIndex() {
   intradayStat.keys = [...idx.values()].reduce((s, m) => s + m.size, 0);
   intradayStat.ms = Date.now() - t0;
   intradayIndex = idx;
+  builtStamp = intradayStamp;
   return idx;
 }
 
