@@ -1,6 +1,8 @@
 <template>
   <div class="kline-wrap" @mousedown="onChartFocus">
     <div ref="el" class="chart" />
+    <!-- 筹码峰叠加层：与主图共用价格轴，跟随十字光标显示「截至那天」的成本分布 -->
+    <canvas v-show="showChip && !empty" ref="chipEl" class="chip-canvas" />
     <!-- 十字光标联动行情面板（同花顺式）：跟随光标偏移显示、不遮住正在查看的蜡烛，未悬停时隐藏 -->
     <div v-if="panel && !empty && crossPos" class="hover-panel" :style="panelStyle">
       <div class="hp-row hp-time">
@@ -96,6 +98,7 @@ function savePaneHeights() {
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { init, dispose, registerIndicator } from 'klinecharts';
+import { calcChipDistribution } from '../utils/chipDistribution.js';
 
 const props = defineProps({
   data: { type: Object, default: null },
@@ -120,6 +123,8 @@ const props = defineProps({
   keyContext: { type: String, default: 'list' },
   /** 副图背景色：{ vol: '#xxx', ind: '#xxx' }，空字符串 = 默认（不覆盖） */
   paneColors: { type: Object, default: () => ({ vol: '', ind: '' }) },
+  /** 筹码峰开关：在主图右侧叠加持仓成本分布 */
+  showChip: { type: Boolean, default: false },
 });
 const emit = defineEmits(['pick-bar', 'chart-focus']);
 
@@ -606,6 +611,7 @@ function onCrosshair(payload) {
   const p = payload || {};
   if (!Number.isFinite(p.x)) {
     hoverIdx.value = null;
+    scheduleChip();
     return;
   }
   crossPos.value = { x: p.x, y: p.y };
@@ -621,6 +627,7 @@ function onCrosshair(payload) {
     i = -1;
   }
   hoverIdx.value = i >= 0 ? i : null;
+  scheduleChip();
 }
 
 // ---------------- 图表生命周期 ----------------
@@ -866,6 +873,7 @@ function selectBar(idx) {
   try { chart.executeAction('onCrosshairChange', { x, y, paneId: PANE_MAIN }); } catch { /* 忽略 */ }
   hoverIdx.value = i;
   crossPos.value = { x, y };
+  scheduleChip();
 }
 
 /** ←/→ 逐根切换选中柱：从当前悬停/选中柱出发，±1 并钳制在数据范围 */
@@ -919,6 +927,107 @@ function onZoomKeydown(e) {
   else if (k === 'ArrowRight') stepSelection(1);
 }
 
+// ---------------- 筹码峰叠加层 ----------------
+const chipEl = ref(null);
+/** 最近一次筹码计算结果，供调试/回归读取 */
+let chipInfo = null;
+/** 筹码图占主图宽度的比例上限（px），柱从左到右 = 筹码量从小到大 */
+const CHIP_W = 110;
+
+/**
+ * 绘制筹码峰：Y 与主图价格轴严格对齐（convertToPixel + absolute:true），
+ * X 画在主图最右侧（价格轴左侧的绘图区内），红=获利（成本≤现价）、绿=套牢。
+ * 跟随十字光标：hoverIdx 有值时画「截至那天」的分布，否则画最新一根。
+ */
+function drawChip() {
+  if (!props.showChip || !chart || empty.value || !chipEl.value) {
+    chipInfo = null;
+    return;
+  }
+  const canvas = chipEl.value;
+  const rect = el.value.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.round(rect.width);
+  const h = Math.round(rect.height);
+  if (!w || !h) return;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const upto = hoverIdx.value != null ? hoverIdx.value : (props.data.bars.length - 1);
+  chipInfo = calcChipDistribution(props.data.bars, {
+    uptoIndex: upto,
+    floatShares: props.floatShares,
+  });
+  if (!chipInfo) return;
+
+  // 主图绘图区高度/位置：用 pane bounding（absolute y 已含 top 偏移）
+  const cs = chart.getSize(PANE_MAIN);
+  const mainTop = cs && Number.isFinite(cs.top) ? cs.top : 0;
+  const mainH = cs && Number.isFinite(cs.height) ? cs.height : h;
+  // 价格轴标签贴在容器右缘（约 68px 宽），筹码柱必须止于轴之前，否则盖住数字
+  const rightPad = 76;
+  const x0 = w - rightPad - CHIP_W;
+
+  // 半透明底板（右缘不超过 x0+CHIP_W，留 2px 给价格轴）
+  ctx.fillStyle = 'rgba(16, 20, 28, 0.62)';
+  ctx.fillRect(x0 - 2, mainTop + 2, CHIP_W + 2, mainH - 4);
+
+  const { prices, normalized, currentPrice, pMin, pMax } = chipInfo;
+  const binH = mainH / prices.length;
+  for (let i = 0; i < prices.length; i++) {
+    const v = normalized[i];
+    if (v <= 0.001) continue;
+    const y = chart.convertToPixel([{ value: prices[i] }], { paneId: PANE_MAIN, absolute: true });
+    const yy = Array.isArray(y) ? y[0] && y[0].y : y && y.y;
+    if (!Number.isFinite(yy)) continue;
+    const bw = v * CHIP_W;
+    // 现价以下 = 获利（红），以上 = 套牢（绿）
+    ctx.fillStyle = prices[i] <= currentPrice ? 'rgba(239,68,68,0.60)' : 'rgba(34,197,94,0.52)';
+    ctx.fillRect(x0 + (CHIP_W - bw), yy - binH * 0.5, bw, Math.max(1, binH * 0.9));
+  }
+
+  // 现价虚线（仅当现价在当前可视价格范围内）
+  if (currentPrice >= pMin && currentPrice <= pMax) {
+    const yp = chart.convertToPixel([{ value: currentPrice }], { paneId: PANE_MAIN, absolute: true });
+    const ypv = Array.isArray(yp) ? yp[0] && yp[0].y : yp && yp.y;
+    if (Number.isFinite(ypv) && ypv >= mainTop && ypv <= mainTop + mainH) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(245,158,11,0.9)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x0 - 2, ypv);
+      ctx.lineTo(x0 + CHIP_W + 2, ypv);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // 标签：获利比例 / 90%成本区间（画在底板顶部）
+  ctx.fillStyle = 'rgba(205,210,222,0.92)';
+  ctx.font = '10px sans-serif';
+  ctx.textBaseline = 'top';
+  ctx.fillText(`获利 ${(chipInfo.profitRatio * 100).toFixed(0)}%`, x0 + 2, mainTop + 4);
+}
+
+/** 轻量节流：十字光标高频移动时合并重绘 */
+let chipRaf = 0;
+function scheduleChip() {
+  if (!props.showChip) return;
+  if (chipRaf) return;
+  chipRaf = requestAnimationFrame(() => {
+    chipRaf = 0;
+    drawChip();
+  });
+}
+
 function load() {
   if (!chart) return;
   const d = props.data;
@@ -943,6 +1052,7 @@ function load() {
   else fitVisible();
   applyMarks();
   applyLimitFlags();
+  scheduleChip();
 }
 
 // ---------------- 交互：双击蜡烛看分时 ----------------
@@ -1038,6 +1148,7 @@ onMounted(() => {
   ro = new ResizeObserver(() => {
     if (!chart) return;
     chart.resize();
+    scheduleChip();
   });
   ro.observe(el.value);
 
@@ -1050,6 +1161,7 @@ onMounted(() => {
 function onChartLeave() {
   crossPos.value = null;
   hoverIdx.value = null;
+  scheduleChip();
 }
 
 onBeforeUnmount(() => {
@@ -1115,6 +1227,14 @@ watch(
   () => nextTick(applyPaneColors),
   { deep: true },
 );
+watch(
+  () => props.showChip,
+  () => nextTick(scheduleChip),
+);
+watch(
+  () => props.floatShares,
+  () => nextTick(scheduleChip),
+);
 
 /** MA 参数变更：移除重建该指标（calcParams 不支持原地更新），图例标签随之变为 MA55/MA233 等 */
 function rebuildMa() {
@@ -1134,6 +1254,18 @@ watch(
 /** 只读调试接口：当前柱宽（缩放程度），供自动化回归断言跨标的保持 */
 defineExpose({
   getBarSpace: () => curBarSpace,
+  /** 只读：筹码峰最近一次计算结果（供回归断言绘制与统计） */
+  getChipInfo: () => (chipInfo ? {
+    uptoIndex: chipInfo.uptoIndex,
+    profitRatio: chipInfo.profitRatio,
+    avgCost: chipInfo.avgCost,
+    low90: chipInfo.low90,
+    high90: chipInfo.high90,
+    currentPrice: chipInfo.currentPrice,
+    bins: chipInfo.chips.length,
+    peak: Math.max(...chipInfo.normalized),
+    decayUsed: chipInfo.decayUsed,
+  } : null),
   /** 只读：当前选中/悬停柱索引（供回归断言 ←/→ 与右键切换） */
   getFocusBar: () => hoverIdx.value,
   /** 只读：副图背景色（供回归断言） */
@@ -1169,6 +1301,14 @@ defineExpose({
 .chart {
   width: 100%;
   height: 100%;
+}
+
+/* 筹码峰叠加层：不拦截鼠标事件，让十字光标/缩放照常作用到 K 线 */
+.chip-canvas {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
 }
 
 .mask {

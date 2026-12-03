@@ -3,7 +3,7 @@
 量化 K 线看盘工具：本地数据管道（新浪/东财/腾讯源采集 + SQLite）+ Node/Express API + Vue3/klinecharts 前端。仓库：`git@github.com:Gengpp/kline-app.git`（main 分支）。
 
 - 使用说明与界面截图：`docs/K线看盘系统说明.md`
-- UI 回归测试：`bash tools/ui_test_kline.sh`（说明见 `docs/UI回归测试说明.md`，32 用例）
+- UI 回归测试：`bash tools/ui_test_kline.sh`（说明见 `docs/UI回归测试说明.md`，33 用例）
 - 项目约定：开发完一个任务直接 commit + push；UI 改动须真实浏览器实测后再交付
 
 ---
@@ -44,6 +44,7 @@
 | 25 | 刷新后默认选中「置顶第一只」 | 页面刷新后主图不再是后端首只（丰茂转债），而是按用户排序后的第一只有数据的标的——置顶段的第一只；无置顶时回退到原顺序第一只 | 本次 | 新增 `web/src/utils/watchlistOrder.js`（`ORDER_KEY` / `readOrderState` / `sortByOrder`），App.vue 初始化与 StockList 列表排序共用同一份，杜绝「侧栏第一行 ≠ 主图打开的」；StockList 内联排序与 restore 逻辑同步收敛到该模块 | 浏览器实测：无排序→丰茂转债；置顶特变电工→刷新主图特变电工；再置顶启明星辰→刷新主图启明星辰；清空排序→回丰茂转债；页面 0 报错 |
 | 26 | 自选股栏折叠 + 个股信息栏折叠/拖宽 | 左侧自选股可收起成 30px 竖栏（同花顺式，竖排「自选股」+ 数量），点竖栏展开，主图自动变宽；右侧个股信息栏可收起成 34px 竖条，左缘拖拽条拖动改宽度（240~620，双击复位 300）。两者状态与宽度都存 localStorage | 本次 | StockList.vue 加 `folded`（`list.collapsed`）+ `.rail` 竖栏；SidePanel.vue 加 `.grip` 拖拽条（mousedown + window mousemove，拖拽时禁用 width 过渡）、宽度夹紧受 `window.innerWidth - 520` 约束；顺带把工具栏改为可换行（`.pbtn` nowrap + `.controls` flex-wrap），右栏拉宽时按钮不再被压成竖排 | 浏览器实测：左 272→30（主图 1028→1270）、刷新保持、点竖栏回 272；右 300→422 拖拽生效并落盘、刷新保持、极窄夹紧 240、双击回 300；回归 30/30（用例27/28） |
 | 27 | 数据新鲜度 + 交易时段自动刷新 + 搜索框键盘导航 + 盘中采集修复 | ①顶栏「数据 MM-DD HH:MM」徽章（绿/黄/红：交易时段超 15/40 分钟无新数据变色，非交易时段恒绿），数据来自采集脚本成功后写的 `data/last_update.json`（经 /api/health）；②交易时段（9:25~11:35 / 12:55~15:05）默认每 30 秒自动刷新侧栏价格与个股快照，可开关（`kl-app.autoRefresh`）；③搜索框内 ↑/↓ 高亮可见行、Enter 选中并清空、Escape 清空；④修盘中采集两处故障：`intraday_live.sh` 09:xx 八进制解析崩溃（`10#` 前缀）、`intraday_fetch.py` 缺 scrapling 即崩（urllib 兜底）；⑤侧栏价格不再冻结：watchlist 按日线目录指纹自动失效重建 | 本次 | tools/intraday_fetch.py（Fetcher 降级 + 空结果保护 + last_update.json）；tools/intraday_live.sh（10# 十进制）；server/src/store.js（watchlistFingerprint）、index.js（/api/health 带 lastUpdate）；App.vue（徽章 + 开关 + refreshTick）；StockList.vue（onSearchKeydown + kb-hl 高亮行） | 实测：/usr/bin/python3（无 scrapling/requests）跑通 sina 全量采集并落 12-03 盘中数据；徽章显示 12-03 12:00 且 title 带相对时间；开关落盘；「电」搜索 ↓ 高亮 600863→600089→000823→300739、Enter 选中 300739 并清空；watchlist touch 日线 CSV 25ms 重建、再取 0ms 复用 |
+| 28 | 筹码峰（持仓成本分布） | 点工具栏「筹码峰」在主图右侧叠加成本分布：红=获利盘（成本≤现价）、绿=套牢盘，橙色虚线标现价，顶部显示获利比例；跟随十字光标显示「截至那天」的历史筹码峰，移开恢复最新。纯本地日线估算（三角形分布 + 换手率衰减），无需新数据源 | 本次 | 新增 `web/src/utils/chipDistribution.js`（纯函数：每日量按三角权重摊到 [low,high] 价格格 + 旧筹码按换手率衰减 + 逐日累积；派生获利比例/平均成本/90%成本区间）；KlineChart.vue 加 canvas 叠加层（convertToPixel + absolute:true 与主图价格轴对齐，pointer-events:none 不挡交互）；开关存 `kl-app-indicator-choice.chip` | 浏览器实测：立讯精密 800 根 → 获利 29.6%、均价 55.8、90%区[45.9,72.2]、画布红绿柱齐全、价格轴数字无遮挡；悬停左侧 upto 799→24 且获利/现价随之变化；刷新保持；回归 33/33（用例31） |
 
 配套改动：
 
@@ -61,7 +62,7 @@
 | 4 | 盘中实时增量 | launchd 每 5 分钟拉分时 1m/5m；三层闸门（周末/时间窗 → 交易日联网 → 拉取）+ 仅分时 + 尾根覆盖；脚本 `tools/intraday_live.sh` + `tools/install_live_scheduler.sh` |
 | 5 | 尾根覆盖修正 | `tools/intraday_fetch.py --incr` 同时间戳覆盖最新一根，避免进行中 bar 污染当日 VWAP |
 | 6 | 数据整体备份 | `tools/backup_data.sh`：./data rsync 镜像到 `/Users/jackman/Gemini/A-Kline/data`，含文件数校验，已挂进两条自动化 |
-| 7 | UI 回归测试 | `tools/ui_test_kline.sh` + `tools/ui_test_kline.cjs`：32 用例（playwright + 系统 Chrome），截图落 `data/logs/ui_test/` |
+| 7 | UI 回归测试 | `tools/ui_test_kline.sh` + `tools/ui_test_kline.cjs`：33 用例（playwright + 系统 Chrome），截图落 `data/logs/ui_test/` |
 | 8 | 分时量额口径修复 + 索引自动失效 | 东财成交量按品种换算（股票 ×100 / 转债 ×10 / 指数 ×1）+ 量额比自校准；`tools/fix_intraday_units.py` 修历史（带日线量校验与回滚）；后端分时索引改为按 `data/intraday/` 目录指纹失效，采集完成刷新即可见 |
 | 9 | 盘中采集故障修复（八进制 + 依赖兜底）+ 采集成功写 `data/last_update.json` 供前端新鲜度展示 | 见功能清单 #27 | 本次 | `tools/intraday_live.sh`、`tools/intraday_fetch.py`、`kline-app/server/src/store.js`/`index.js` | launchd 用 /usr/bin/python3 跑通（urllib 兜底，无需 scrapling） |
 

@@ -77,6 +77,14 @@
           >
             弱化K线
           </button>
+          <button
+            class="pbtn"
+            :class="{ on: showChip }"
+            title="筹码峰：主图右侧叠加持仓成本分布，红=获利/绿=套牢，跟随十字光标显示历史某日"
+            @click="showChip = !showChip"
+          >
+            筹码峰
+          </button>
           <el-popover placement="bottom-start" :width="252" trigger="click" popper-class="ma-colors-pop">
             <template #reference>
               <button class="pbtn" title="分别设置每条均线颜色（随 MA 参数条数联动）">
@@ -192,6 +200,7 @@
         :float-shares="floatShares"
         :pane-colors="paneColors"
         :key-context="keyContext"
+        :show-chip="showChip"
         @pick-bar="openIntraday"
         @chart-focus="keyContext = 'chart'"
       />
@@ -295,6 +304,7 @@ function loadIndChoice() {
         main: Array.isArray(v.main) ? v.main.filter((m) => MAIN_IND_LIST.includes(m)) : null,
         sub: typeof v.sub === 'string' && SUB_IND_LIST.includes(v.sub) ? v.sub : null,
         dim: v.dim === true,
+        chip: v.chip === true,
         ma: Array.isArray(v.ma) && v.ma.length ? v.ma.filter((n) => Number.isInteger(n) && n >= 1 && n <= 500) : null,
         maColors: Array.isArray(v.maColors) && v.maColors.length && v.maColors.every(hexOk) ? [...v.maColors] : null,
         fq: ['0', '1', '2'].includes(v.fq) ? v.fq : null,
@@ -311,6 +321,8 @@ const saved = loadIndChoice();
 const mainInds = ref(saved.main ? [...saved.main].sort((a, b) => (a === 'MA' ? -1 : b === 'MA' ? 1 : 0)) : ['MA']);
 const subInd = ref(saved.sub || 'MACD');
 const dimKline = ref(!!saved.dim);
+/** 筹码峰：在主图右侧叠加持仓成本分布（红=获利/绿=套牢，跟随十字光标） */
+const showChip = ref(!!saved.chip);
 
 /** MA 均线周期参数：默认 5/10/20/60，可在菜单里自定义（如 5,20,55,233） */
 const MA_DEFAULT = [5, 10, 20, 60];
@@ -383,13 +395,14 @@ function applyMaParams() {
   maInput.value = arr.join(',');
 }
 
-watch([mainInds, subInd, dimKline, maParams, maColors, fq], () => {
+watch([mainInds, subInd, dimKline, showChip, maParams, maColors, fq], () => {
   localStorage.setItem(
     IND_KEY,
     JSON.stringify({
       main: mainInds.value,
       sub: subInd.value,
       dim: dimKline.value,
+      chip: showChip.value,
       ma: maParams.value,
       maColors: maColors.value,
       fq: fq.value,
