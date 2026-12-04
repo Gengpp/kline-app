@@ -93,6 +93,8 @@ function hasPeriod(id, period) {
 
 // ---------------- 自选股 ----------------
 function kindOf(mkt, std) {
+  // 基金（沪基金/深基金，即 ETF/LOF）必须在 .SH/.SZ 规则之前判断，否则会先命中 A 股
+  if (mkt === '沪基金' || mkt === '深基金') return 'etf';
   if (/\.(SH|SZ)$/.test(std)) return 'ashare';
   if (/\.HK$/.test(std) || mkt === '恒生指数') return 'hk';
   if (mkt.includes('外盘')) return 'glb';
@@ -102,7 +104,7 @@ function kindOf(mkt, std) {
 }
 
 const KIND_LABEL = {
-  ashare: 'A股', hk: '港股', fut: '期货', glb: '外盘', bk: '板块', na: '指数',
+  ashare: 'A股', etf: 'ETF', hk: '港股', fut: '期货', glb: '外盘', bk: '板块', na: '指数',
 };
 
 let watchlist = null;
@@ -164,7 +166,8 @@ function loadWatchlist() {
     const name = (c[2] || '').trim();
     const mkt = (c[3] || '').trim();
     const kind = kindOf(mkt, id);
-    const periods = kind === 'ashare'
+    // ETF 与 A 股同构：本地都有多周期日线/分钟线文件，按文件实际存在过滤
+    const periods = kind === 'ashare' || kind === 'etf'
       ? A_PERIODS.filter((p) => hasPeriod(id, p))
       : kind === 'fut'
         ? E_PERIODS.filter((p) => hasPeriod(id, p))

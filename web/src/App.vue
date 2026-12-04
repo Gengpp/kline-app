@@ -362,9 +362,9 @@ function setMaColor(i, color) {
 
 /** 复权方式：1 前复权（默认，走本地主库）/ 0 除权 / 2 后复权（走东财在线缓存） */
 const fq = ref(saved.fq || '1');
-/** 仅 A 股的日/周/月线提供复权切换（分钟线与港股/期货/板块无复权概念） */
+/** A 股与 ETF 的日/周/月线提供复权切换（分钟线与港股/期货/板块无复权概念；ETF 分红除权同样需要复权） */
 const fqAvailable = computed(
-  () => active.value && active.value.kind === 'ashare' && ['day', 'week', 'month'].includes(period.value),
+  () => active.value && (active.value.kind === 'ashare' || active.value.kind === 'etf') && ['day', 'week', 'month'].includes(period.value),
 );
 
 /** 副图背景色：成交量 / MACD 各自可配；'' = 默认背景。独立 key 存储，便于整体恢复默认 */

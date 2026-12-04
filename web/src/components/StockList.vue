@@ -132,6 +132,7 @@ function setFolded(v) {
 const kinds = [
   { key: 'all', label: '全部' },
   { key: 'ashare', label: 'A股' },
+  { key: 'etf', label: 'ETF' },
   { key: 'hk', label: '港股' },
   { key: 'futglb', label: '期货' },
   { key: 'bk', label: '板块' },

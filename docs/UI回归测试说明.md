@@ -14,7 +14,7 @@ bash tools/ui_test_kline.sh
 - 直接跑 Node 脚本（跳过服务管理）：`node tools/ui_test_kline.cjs --url http://127.0.0.1:5273`
 - 退出码：`0` 全部通过，`1` 有失败（可接 CI / 自动化）
 
-## 二、覆盖用例（37 项）
+## 二、覆盖用例（38 项）
 
 > **被测标的固定为「立讯精密」（002475.SZ）**：页面加载后自动搜索并点选该股（用例 1b），
 > 后续单击/双击/键盘切换等用例均基于它；刷新（用例 5）后也会重新选回。
@@ -58,6 +58,7 @@ bash tools/ui_test_kline.sh
 | 33 | 暗黑/白亮模式切换 | 起始暗黑：`data-theme=dark`、`html.dark`、body `rgb(13,17,23)`、按钮文案「白亮」、low=`#00ff00` → 点按钮：light、无 dark class、body `rgb(244,246,250)`、按钮「暗黑」、`kl-app-theme=light`、high 仍 `#ff0000` / low `#009a48`、图表 canvas 仍在；白亮下打开连续分时断言 ECharts 重绘 → 刷新仍 light → 切回 dark；截图 `33-theme-dark.png` / `33-theme-light.png` / `33-theme-light-continuous.png` |
 | 34 | 连续分时分片 + Y 轴自适应 | 选立讯精密打开连续分时：`getZoomWindow()` 断言 total≤10、totalDays=196、offset=0、hasMore=true、头部含「N 个交易日」且有翻页按钮；Y 轴 `[min,max]` 有限且 span < max×60%（贴合可见价格不压扁）；点「◀ 更早」offset→1 且日期前移、点「最新 ▶」offset→0 且日期恢复首屏；截图 `34-intraday-window-yaxis.png` |
 | 35 | 分时状态（空/失败/重试恢复） | route 拦截 window 接口：空 days → 显示「暂无分时数据」；500「模拟故障」→ 错误提示 + 重试按钮、重试仍失败保持错误态；取消拦截点重试 → `.chart canvas` 恢复。预期控制台 500 噪声在用例内剔除不污染用例 11 |
+| 36 | 自选股 ETF 分类 | 芯片含「ETF」；先清空残留搜索关键词；点 ETF → 92 行且每行标签全为 `ETF`；点回「全部」→ 总数 228；截图 `36-etf-kind.png` |
 | 11 | 控制台 | 全程 0 报错 |
 
 ## 三、产出
