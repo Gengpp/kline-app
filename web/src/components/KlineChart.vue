@@ -89,7 +89,7 @@ function savePaneHeights() {
 <script setup>
 /**
  * K 线图：基于 klinecharts（v10）实现。
- * 主图蜡烛 + 可多选主图指标（MA/EMA/SMA/BBI/BOLL/SAR/AVP/收盘价线），
+ * 主图蜡烛 + 可多选主图指标（MA/EMA/SMA/BBI/BOLL/SAR/AVP/收盘价线/K线最低价），
  * 成交量独立窗格，副图指标可从全部内置指标中切换。
  * A 股涨停蜡烛高亮为亮黄色（规则见 computeLimitFlags）。
  * 「弱化K线」模式：蜡烛柱体/影线/涨停黄柱降到刚好隐约可见的透明度，
@@ -276,6 +276,24 @@ registerIndicator({
   figures: [{ key: 'close', title: '收盘价: ', type: 'line' }],
   styles: { lines: [{ color: '#ff9f43', size: 2, style: 'solid' }] },
   calc: (dataList) => dataList.map((d) => ({ close: d.close })),
+  shouldUpdate: () => true,
+});
+
+/**
+ * 自定义指标：K线最低价线（LOWLINE）。
+ * 与收盘价线同一画法：把每根 bar 的最低价依次连成折线，series:'price' 与主图共用价格轴；
+ * figures(type:'line') 交给 klinecharts 自绘，图例/十字光标数值自动带上。
+ * 固定青色（#00bcd4）加粗 2px，与橙色收盘价线、各色 MA 区分。
+ */
+registerIndicator({
+  name: 'LOWLINE',
+  shortName: '最低价',
+  series: 'price',
+  calcParams: [],
+  precision: 2,
+  figures: [{ key: 'low', title: '最低价: ', type: 'line' }],
+  styles: { lines: [{ color: '#00bcd4', size: 2, style: 'solid' }] },
+  calc: (dataList) => dataList.map((d) => ({ low: d.low })),
   shouldUpdate: () => true,
 });
 
