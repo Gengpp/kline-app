@@ -3,7 +3,7 @@
 量化 K 线看盘工具：本地数据管道（新浪/东财/腾讯源采集 + SQLite）+ Node/Express API + Vue3/klinecharts 前端。仓库：`git@github.com:Gengpp/kline-app.git`（main 分支）。
 
 - 使用说明与界面截图：`docs/K线看盘系统说明.md`
-- UI 回归测试：`bash tools/ui_test_kline.sh`（说明见 `docs/UI回归测试说明.md`，39 用例）
+- UI 回归测试：`bash tools/ui_test_kline.sh`（说明见 `docs/UI回归测试说明.md`，40 用例）
 - 项目约定：开发完一个任务直接 commit + push；UI 改动须真实浏览器实测后再交付
 
 ---
@@ -52,6 +52,7 @@
 | 33 | 主图顶部信息条底色面板 | 「代码/周期 + 开高低收 + MA图例」三行信息条加独立底色面板，与下方 K 线区颜色区分；暗黑偏蓝 `rgba(28,37,59,0.92)`、白亮灰蓝 `rgba(226,232,240,0.95)`，随主题切换 | 本次 | klinecharts v10 `showType:'standard'` 不画背景（`rect` 样式仅 `'rect'` 模式生效，rect 模式会变成跟随十字光标的右侧竖排浮框，布局变化过大弃用）→ 改用 `.chart::before` 伪元素面板（位于 canvas 之下，纯 CSS 自适应，右让 76px 价格轴、高 64px 盖三行）；颜色走 `--tip-panel-bg/--tip-panel-border` 双主题变量；顺带 `defineExpose.getChart()` 供探针/回归 | 浏览器实测两主题截图：信息条面板清晰可辨、文字无遮挡、价格轴区不受影响（`docs/images/看盘-信息条底色-暗黑.png`、`看盘-信息条底色-白亮.png`）；回归 37/37 |
 | 34 | 自选股 ETF 分类 | 左侧分类芯片行新增「ETF」（全部/A股/**ETF**/港股/期货/板块/指数），一键只看 ETF；列表行代码旁标签同步显示 `ETF`（原全部混在 A 股里） | 本次 | 后端 `kindOf()`：市场字段 `沪基金/深基金` → `kind='etf'`（92 只；必须在 `.SH/.SZ→A股` 规则前判断）；`periods` 与 A 股同构（多周期文件过滤）；前端 StockList 芯片数组加 `etf`；`fqAvailable` 兼容 etf（ETF 分红除权同样需要复权切换，避免功能回退）；转债（深其他）仍归 A 股 | 浏览器实测：点 ETF → 92 行全带 ETF 标签、切回全部 → 228 不变；`/api/watchlist` 重启后分布 `ashare:110, etf:92, hk:6, bk:10, fut:6, glb:3, na:1`；ETF periods 8 周期完整无回退；回归 38/38（用例36） |
 | 35 | K线最低价指标（LOWLINE） | 主图新增可勾选自定义指标「K线最低价」：把每根 bar 的最低价连成青色（`#00bcd4`）2px 折线，与主图共用价格轴，图例/十字光标自动带数值；与橙色收盘价线、各色 MA 区分 | 本次 | KlineChart.vue 仿 `CLINE` 用 `registerIndicator` 注册 `LOWLINE`（`series:'price'`、`figures:[{key:'low',type:'line'}]`、`calc` 取 `d.low`）；App.vue `MAIN_IND_LIST`/`MAIN_IND_LABEL` 加入并复用既有勾选持久化；菜单项与按 id 增量增删逻辑不变 | 浏览器实测：菜单含「K线最低价」、勾选后 `ls.main` 含 `LOWLINE`、`getIndicators({paneId:'candle_pane'})` 命中 id/name=`LOWLINE`、刷新保持；回归 38/39（用例37 通过；用例34 因当日采集把分时历史由 196 日截到 16 日而失败，与本功能无关） |
+| 36 | K线最高价指标（HIGHLINE） | 主图新增可勾选自定义指标「K线最高价」：把每根 bar 的最高价连成玫红（`#ff4d6d`）2px 折线，与主图共用价格轴，图例/十字光标自动带数值；与青色最低价线、橙色收盘价线、各色 MA 区分 | 本次 | KlineChart.vue 仿 `LOWLINE` 用 `registerIndicator` 注册 `HIGHLINE`（`figures:[{key:'high',type:'line'}]`、`calc` 取 `d.high`、`series:'price'`）；App.vue `MAIN_IND_LIST`/`MAIN_IND_LABEL` 加入并复用既有勾选持久化 | 浏览器实测：菜单含「K线最高价」、勾选后 `ls.main` 含 `HIGHLINE`、`getIndicators()` 命中 id/name=`HIGHLINE`、刷新保持；像素采样玫红图例 608px / 主图折线 1987px；回归 39/40（用例38 通过；用例34 仍是分时历史被截断的已知数据回退） |
 
 配套改动：
 
