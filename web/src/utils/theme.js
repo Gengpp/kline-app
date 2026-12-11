@@ -101,6 +101,29 @@ export const CHART_THEMES = {
   },
 };
 
+/**
+ * 同花顺 MACD 副图配色（照同花顺 APP 截图 1:1 取色）。
+ * 独立成表：MACD 柱/线/刻度/金叉死叉标记用同花顺的固定色，不随主题主色调漂移；
+ * 白亮模式只在「零轴刻度文字」上加深以保证浅底可读，其余沿用同花顺原色。
+ */
+export const THS_MACD_COLORS = {
+  /** MACD 柱：正=实心红，负=实心绿（同花顺原色） */
+  barUp: '#db3d40',
+  barDown: '#2eaa6a',
+  /** DIFF 线=橙黄，DEA 线=蓝 */
+  dif: '#f58f24',
+  dea: '#1a98fc',
+  /** y 轴刻度：正值红、负值绿、接近零的中性色 */
+  tickUp: '#db3d40',
+  tickDown: '#2eaa6a',
+  tickZeroDark: '#d2d9de',
+  tickZeroLight: '#64748b',
+  /** 金叉标记：红底白字 + 朝下的小三角；死叉：绿底白字 + 朝上的小三角 */
+  goldBg: '#8e3033',
+  deathBg: '#2b714d',
+  markText: '#ffffff',
+};
+
 export function chartPalette(theme) {
   return CHART_THEMES[theme] || CHART_THEMES.dark;
 }

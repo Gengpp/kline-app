@@ -14,7 +14,7 @@ bash tools/ui_test_kline.sh
 - 直接跑 Node 脚本（跳过服务管理）：`node tools/ui_test_kline.cjs --url http://127.0.0.1:5273`
 - 退出码：`0` 全部通过，`1` 有失败（可接 CI / 自动化）
 
-## 二、覆盖用例（41 项）
+## 二、覆盖用例（42 项）
 
 > **被测标的固定为「立讯精密」（002475.SZ）**：页面加载后自动搜索并点选该股（用例 1b），
 > 后续单击/双击/键盘切换等用例均基于它；刷新（用例 5）后也会重新选回。
@@ -62,6 +62,7 @@ bash tools/ui_test_kline.sh
 | 36 | 自选股 ETF 分类 | 芯片含「ETF」；先清空残留搜索关键词；点 ETF → 92 行且每行标签全为 `ETF`；点回「全部」→ 总数 228；截图 `36-etf-kind.png` |
 | 37 | K线最低价指标（LOWLINE） | 先把 `kl-app-indicator-choice.main` 中的 `LOWLINE` 剔除并刷新，确保从「未勾选」起；主图指标菜单含「K线最低价」且初始未勾选 → 勾选后 `ls.main` 含 `LOWLINE`、`getIndicators({paneId:'candle_pane'})` 命中 id/name=`LOWLINE`（shortName 最低价）→ 刷新后勾选与画布指标均保持 → 还原配置；截图 `37-lowline.png` |
 | 38 | K线最高价指标（HIGHLINE） | 先把 `kl-app-indicator-choice.main` 中的 `HIGHLINE` 剔除并刷新，确保从「未勾选」起；主图指标菜单含「K线最高价」且初始未勾选 → 勾选后 `ls.main` 含 `HIGHLINE`、`getIndicators({paneId:'candle_pane'})` 命中 id/name=`HIGHLINE`（shortName 最高价）→ 刷新后勾选与画布指标均保持 → 还原配置；截图 `38-highline.png` |
+| 39 | MACD 同花顺样式 | 显式把副图切回 MACD、选立讯精密；探针读内置 MACD 的 `styles`：`bars[0].upColor=#db3d40/downColor=#2eaa6a`、`lines[0]=#f58f24(lines[1]=#1a98fc)`；`getIndicators({paneId:'pane_ind'})` 含 `MACD_CROSS_MARK` 自绘标记、`createTooltipDataSource` 为函数（多色顶栏）、`.axis-canvas` 可见且像素非空（y 轴红绿刻度）；截图 `39-macd-ths-style.png` |
 | 11 | 控制台 | 全程 0 报错 |
 
 ## 三、产出

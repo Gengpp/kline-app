@@ -3,6 +3,8 @@
     <div ref="el" class="chart" />
     <!-- 筹码峰叠加层：与主图共用价格轴，跟随十字光标显示「截至那天」的成本分布 -->
     <canvas v-show="showChip && !empty" ref="chipEl" class="chip-canvas" />
+    <!-- MACD y 轴彩色刻度覆盖层：同花顺式「正红负绿」，盖住原生单色刻度 -->
+    <canvas v-show="subInd === 'MACD' && !empty" ref="axisEl" class="axis-canvas" />
     <!-- 十字光标联动行情面板（同花顺式）：跟随光标偏移显示、不遮住正在查看的蜡烛，未悬停时隐藏 -->
     <div v-if="panel && !empty && crossPos" class="hover-panel" :style="panelStyle">
       <div class="hp-row hp-time">
@@ -108,7 +110,7 @@ function savePaneHeights() {
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { init, dispose, registerIndicator } from 'klinecharts';
 import { calcChipDistribution } from '../utils/chipDistribution.js';
-import { chartPalette } from '../utils/theme.js';
+import { chartPalette, THS_MACD_COLORS as THS } from '../utils/theme.js';
 
 const props = defineProps({
   data: { type: Object, default: null },
@@ -156,6 +158,7 @@ const PANE_VOL = 'pane_vol';
 const PANE_IND = 'pane_ind';
 const MARK_ID = 'fenshi_mark';
 const LIMIT_ID = 'limit_up_mark';
+const CROSS_ID = 'macd_cross_mark';
 const VISIBLE_BARS = 120;
 
 /** 本地有分时的交易日（YYYY-MM-DD），用于在主图上标注 */
@@ -266,6 +269,100 @@ registerIndicator({
     }
 
     ctx.restore();
+    return true;
+  },
+});
+
+/**
+ * 自定义指标：同花顺式 MACD 金叉/死叉标记（叠加在副图窗格）。
+ * - 从同 pane 的 MACD 指标 result 取 dif/dea 序列，dif 上穿 dea = 金叉、下穿 = 死叉
+ * - 与 MACD 同为 series:'normal'，共享副图 yAxis，convertToPixel 直接用 MACD 值定位
+ * - 金叉：红圆角框白字 + 框底朝下小三角，画在交叉柱上方；死叉反之画在下方
+ * - calc 返回空数组、完全靠 draw 自绘，返回 true 表示不交给库默认绘制
+ */
+registerIndicator({
+  name: 'MACD_CROSS_MARK',
+  shortName: '',
+  series: 'normal',
+  calc: () => [],
+  shouldUpdate: () => true,
+  draw: ({ ctx, chart, xAxis, yAxis }) => {
+    const inds = chart.getIndicators({ paneId: PANE_IND });
+    const macd = inds.find((x) => x.name === 'MACD');
+    // 顺带缓存副图 y 轴刻度，供 axis-canvas 覆盖层按正负着色
+    try {
+      macdTicks = yAxis.getTicks().map((t) => ({
+        value: Number(t.value), text: t.text, coord: t.coord,
+      })).filter((t) => Number.isFinite(t.value));
+    } catch { macdTicks = []; }
+
+    const res = macd && macd.result;
+    if (!res || res.length < 2) return true;
+    const list = chart.getDataList();
+    if (!list.length) return true;
+    const vr = chart.getVisibleRange();
+    const from = Math.max(1, vr.from);
+    const to = Math.min(res.length - 1, vr.to);
+
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 10px sans-serif';
+    for (let i = from; i <= to; i++) {
+      const cur = res[i];
+      const prev = res[i - 1];
+      if (!cur || !prev || !Number.isFinite(cur.dif) || !Number.isFinite(cur.dea)
+        || !Number.isFinite(prev.dif) || !Number.isFinite(prev.dea)) continue;
+      const gold = prev.dif <= prev.dea && cur.dif > cur.dea;
+      const death = prev.dif >= prev.dea && cur.dif < cur.dea;
+      if (!gold && !death) continue;
+      const d = list[i];
+      if (!d) continue;
+      const x = xAxis.convertTimestampToPixel(d.timestamp);
+      // 交叉点 y：取 dif/dea 的中值，与两线交点贴合
+      const crossY = yAxis.convertToPixel((cur.dif + cur.dea) / 2);
+      const label = gold ? '金叉' : '死叉';
+      const bg = gold ? THS.goldBg : THS.deathBg;
+      const bw = 28;
+      const bh = 15;
+      const tri = 4;
+      // 金叉框在交叉点上方（框底三角朝下指交叉点）；死叉框在下方（框顶三角朝上）
+      const boxTop = gold ? crossY - bh - tri - 6 : crossY + tri + 6;
+      ctx.fillStyle = bg;
+      // 圆角矩形
+      const r = 3;
+      ctx.beginPath();
+      ctx.moveTo(x - bw / 2 + r, boxTop);
+      ctx.lineTo(x + bw / 2 - r, boxTop);
+      ctx.quadraticCurveTo(x + bw / 2, boxTop, x + bw / 2, boxTop + r);
+      ctx.lineTo(x + bw / 2, boxTop + bh - r);
+      ctx.quadraticCurveTo(x + bw / 2, boxTop + bh, x + bw / 2 - r, boxTop + bh);
+      ctx.lineTo(x - bw / 2 + r, boxTop + bh);
+      ctx.quadraticCurveTo(x - bw / 2, boxTop + bh, x - bw / 2, boxTop + bh - r);
+      ctx.lineTo(x - bw / 2, boxTop + r);
+      ctx.quadraticCurveTo(x - bw / 2, boxTop, x - bw / 2 + r, boxTop);
+      ctx.closePath();
+      ctx.fill();
+      // 指向交叉点的小三角
+      ctx.beginPath();
+      if (gold) {
+        const ty = boxTop + bh;
+        ctx.moveTo(x - tri, ty);
+        ctx.lineTo(x + tri, ty);
+        ctx.lineTo(x, ty + tri);
+      } else {
+        ctx.moveTo(x - tri, boxTop);
+        ctx.lineTo(x + tri, boxTop);
+        ctx.lineTo(x, boxTop - tri);
+      }
+      ctx.closePath();
+      ctx.fill();
+      // 白字
+      ctx.fillStyle = THS.markText;
+      ctx.fillText(label, x, boxTop + bh / 2 + 0.5);
+    }
+    ctx.restore();
+    scheduleAxisDraw();
     return true;
   },
 });
@@ -692,6 +789,7 @@ function buildPanes() {
   chart.createIndicator({ name: 'LIMIT_UP_MARK', id: LIMIT_ID, paneId: PANE_MAIN }, true);
   chart.createIndicator({ name: 'VOL', paneId: PANE_VOL });
   chart.createIndicator(subCreate(), true);
+  applyMacdStyle();
   resizePanes();
 }
 
@@ -822,7 +920,60 @@ function switchIndicator() {
   if (!chart) return;
   chart.removeIndicator({ paneId: PANE_IND });
   chart.createIndicator(subCreate(), true);
+  applyMacdStyle();
   resizePanes();
+}
+
+/**
+ * 同花顺 MACD 样式：仅当副图指标为 MACD 时生效。
+ * 用 overrideIndicator 覆盖内置 MACD 的柱线配色与多色顶栏（不改计算口径），
+ * 再叠加 MACD_CROSS_MARK 自绘金叉/死叉标记；切到其它指标时清掉标记。
+ * 顶栏数值跟随十字光标 dataIndex，无光标时取最新一根。
+ */
+function applyMacdStyle() {
+  if (!chart) return;
+  const isMacd = props.subInd === 'MACD';
+  // 先清掉旧标记（幂等）
+  try { chart.removeIndicator({ paneId: PANE_IND, id: CROSS_ID }); } catch { /* 不存在忽略 */ }
+  if (!isMacd) return;
+
+  chart.overrideIndicator({
+    id: 'MACD',
+    styles: {
+      bars: [{
+        upColor: THS.barUp, downColor: THS.barDown, noChangeColor: THS.barDown,
+        borderColor: THS.barUp, borderSize: 0,
+      }],
+      lines: [
+        { color: THS.dif, size: 1.5, style: 'solid' },
+        { color: THS.dea, size: 1.5, style: 'solid' },
+      ],
+      tooltip: { title: { showName: true, showParams: true } },
+    },
+    createTooltipDataSource: ({ indicator, crosshair }) => {
+      const res = indicator.result || [];
+      let idx = res.length - 1;
+      if (crosshair && Number.isFinite(crosshair.dataIndex)
+        && crosshair.dataIndex >= 0 && crosshair.dataIndex < res.length) {
+        idx = crosshair.dataIndex;
+      }
+      const d = res[idx] || {};
+      const fmt = (v) => (Number.isFinite(v) ? Number(v).toFixed(2) : '-');
+      return {
+        name: 'MACD',
+        calcParamsText: '(12,26,9)',
+        features: [],
+        legends: [
+          // 同花顺顶栏首段是灰色的指标名+参数，作为独立图例段呈现（常驻 tooltip 不渲染 title 行）
+          { title: { text: 'MACD(12,26,9)', color: props.theme === 'light' ? '#64748b' : '#9aa4b2' }, value: { text: ' ', color: props.theme === 'light' ? '#64748b' : '#9aa4b2' } },
+          { title: { text: 'MACD:', color: THS.barUp }, value: { text: fmt(d.macd), color: THS.barUp } },
+          { title: { text: 'DIFF:', color: THS.dif }, value: { text: fmt(d.dif), color: THS.dif } },
+          { title: { text: 'DEA:', color: THS.dea }, value: { text: fmt(d.dea), color: THS.dea } },
+        ],
+      };
+    },
+  });
+  chart.createIndicator({ name: 'MACD_CROSS_MARK', id: CROSS_ID, paneId: PANE_IND }, true);
 }
 
 const DEFAULT_OFFSET_RIGHT = 80; // klinecharts 默认右距：K 线贴右侧显示
@@ -985,6 +1136,13 @@ const chipEl = ref(null);
 /** 最近一次筹码计算结果，供调试/回归读取 */
 let chipInfo = null;
 
+// ---------------- MACD y 轴彩色刻度叠加层 ----------------
+const axisEl = ref(null);
+/** 由 MACD_CROSS_MARK 的 draw 回调写入的当前副图 y 轴刻度（含 value/text），供覆盖层着色绘制 */
+let macdTicks = [];
+/** setup 内注入的刻度重绘钩子（marker draw 后触发，保持覆盖层与缩放/平移同步） */
+let scheduleAxisDraw = () => {};
+
 /**
  * 绘制筹码峰：Y 与主图价格轴严格对齐（convertToPixel + absolute:true），
  * X 画在主图最右侧（价格轴左侧的绘图区内），红=获利（成本≤现价）、绿=套牢。
@@ -1079,6 +1237,79 @@ function scheduleChip() {
     drawChip();
   });
 }
+
+/**
+ * 绘制 MACD 副图 y 轴彩色刻度（同花顺式：正红、负绿、零附近中性色）。
+ * 覆盖层盖住原生单色 tickText：先用窗格背景色矩形擦掉原文字，再按 value 正负重画。
+ * 刻度数据来自 MACD_CROSS_MARK draw 回调写入的 macdTicks，随缩放/平移自动同步。
+ */
+function drawMacdAxis() {
+  if (props.subInd !== 'MACD' || !chart || empty.value || !axisEl.value || !macdTicks.length) return;
+  const canvas = axisEl.value;
+  const rect = el.value.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.round(rect.width);
+  const h = Math.round(rect.height);
+  if (!w || !h) return;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  // y 轴区域（相对整个 chart 容器）：PANE_IND 的 yAxis position
+  let ax;
+  try { ax = chart.getSize(PANE_IND, 'yAxis'); } catch { ax = null; }
+  if (!ax || !Number.isFinite(ax.left)) return;
+  const pad = 6;
+  const x0 = ax.left - pad;
+  const aw = ax.width + pad * 2;
+
+  // 窗格背景色：优先用户配置，其次从 DOM 读取（含主题背景）
+  let bg = (props.paneColors && props.paneColors.ind) || '';
+  if (!bg) {
+    try {
+      const dom = chart.getDom(PANE_IND);
+      if (dom) bg = getComputedStyle(dom).backgroundColor || '';
+    } catch { /* 忽略 */ }
+  }
+  // 窗格背景默认透明，真实底色来自页面 --bg（暗黑 #0d1117 / 白亮 #f4f6fa）
+  if (!bg || bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent') {
+    const rootBg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+    bg = rootBg || (props.theme === 'light' ? '#f4f6fa' : '#0d1117');
+  }
+
+  const eps = 1e-6;
+  ctx.font = '11px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  for (const t of macdTicks) {
+    const absY = (ax.top || 0) + t.coord;
+    if (!Number.isFinite(absY) || absY < 0 || absY > h) continue;
+    // 擦掉该刻度原生文字条
+    ctx.fillStyle = bg;
+    ctx.fillRect(x0, absY - 8, aw, 16);
+    // 按正负着色：>0 红、<0 绿、≈0 中性
+    ctx.fillStyle = t.value > eps ? THS.tickUp : t.value < -eps ? THS.tickDown
+      : (props.theme === 'light' ? THS.tickZeroLight : THS.tickZeroDark);
+    ctx.fillText(String(t.text), ax.left + 2, absY);
+  }
+}
+
+/** marker draw 回调后触发（rAF 合并高频重绘）；setup 内注入模块级钩子 */
+scheduleAxisDraw = () => {
+  if (props.subInd !== 'MACD') return;
+  if (axisEl.value && axisEl.value.__raf) return;
+  if (axisEl.value) axisEl.value.__raf = true;
+  requestAnimationFrame(() => {
+    if (axisEl.value) axisEl.value.__raf = false;
+    drawMacdAxis();
+  });
+};
 
 function load() {
   if (!chart) return;
@@ -1287,6 +1518,7 @@ watch(
     chart.setStyles(buildStyles(props.theme, props.showChip));
     applyDim();
     applyMarks();
+    applyMacdStyle();
     scheduleChip();
   }),
 );
@@ -1299,6 +1531,7 @@ watch(
     applyDim();
     applyMarks();
     applyLimitFlags();
+    applyMacdStyle();
     scheduleChip();
   }),
 );
@@ -1412,6 +1645,14 @@ defineExpose({
   inset: 0;
   pointer-events: none;
   z-index: 2;
+}
+
+/* MACD y 轴彩色刻度覆盖层：盖在原生单色刻度上，不拦截鼠标 */
+.axis-canvas {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
 }
 
 .mask {
