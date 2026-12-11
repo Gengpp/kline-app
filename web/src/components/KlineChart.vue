@@ -135,6 +135,8 @@ const props = defineProps({
   keyContext: { type: String, default: 'list' },
   /** 副图背景色：{ vol: '#xxx', ind: '#xxx' }，空字符串 = 默认（不覆盖） */
   paneColors: { type: Object, default: () => ({ vol: '', ind: '' }) },
+  /** 分时虚框开关：日 K 上有本地分时的交易日画淡蓝虚线框 */
+  showFenshiMark: { type: Boolean, default: true },
   /** 筹码峰开关：在主图右侧叠加持仓成本分布 */
   showChip: { type: Boolean, default: false },
   /** 主题：dark / light，决定 canvas 侧全部颜色（CSS 变量对 canvas 无效） */
@@ -165,6 +167,8 @@ const VISIBLE_BARS = 120;
 
 /** 本地有分时的交易日（YYYY-MM-DD），用于在主图上标注 */
 const markSet = new Set();
+/** 最近一次 draw 实际画出的虚框数量：0 = 关闭或无可见标记，供回归断言 */
+let fenshiDrawn = 0;
 /** 涨停蜡烛的时间戳集合（由 applyLimitFlags 维护） */
 const limitFlags = new Set();
 
@@ -192,7 +196,8 @@ registerIndicator({
   calc: () => [],
   shouldUpdate: () => true,
   draw: ({ ctx, chart, xAxis, yAxis }) => {
-    if (!markSet.size) return true;
+    fenshiDrawn = 0;
+    if (!props.showFenshiMark || !markSet.size) return true;
     const list = chart.getDataList();
     if (!list.length) return true;
     const vr = chart.getVisibleRange();
@@ -220,6 +225,7 @@ registerIndicator({
       const xL = x1 - w / 2;
       ctx.fillRect(xL, yT, w, h);
       ctx.strokeRect(xL + 0.5, yT + 0.5, w - 1, h - 1);
+      fenshiDrawn++;
     }
 
     ctx.restore();
@@ -1504,6 +1510,10 @@ watch(
   () => nextTick(applyMarks),
 );
 watch(
+  () => props.showFenshiMark,
+  () => nextTick(applyMarks),
+);
+watch(
   () => props.dimKline,
   () => nextTick(applyDim),
 );
@@ -1591,6 +1601,12 @@ defineExpose({
   getBarSpace: () => curBarSpace,
   /** 图表实例（供回归/探针运行时 setStyles 预览） */
   getChart: () => chart,
+  /** 分时虚框状态：show=开关，dates=有分时的交易日数，drawn=最近一帧实际画出的框数 */
+  getFenshiMark: () => ({
+    show: props.showFenshiMark,
+    dates: markSet.size,
+    drawn: fenshiDrawn,
+  }),
   /** 只读：当前窗口最高/最低 label 的实际颜色，供回归断言「最红最绿」 */
   getPriceMark: () => {
     const s = chart && chart.getStyles && chart.getStyles();

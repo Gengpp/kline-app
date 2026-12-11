@@ -269,14 +269,26 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { Search } from '@element-plus/icons-vue';
 import { pinyin } from 'pinyin-pro';
 import { ORDER_KEY, readOrderState, sortByOrder } from '../utils/watchlistOrder.js';
+import { GROUP_NAME_MAX } from '../utils/watchlistGroups.js';
 import {
-  GROUP_NAME_MAX,
-  makeGroupId,
-  moveGroupItem,
-  pruneGroupMembers,
-  readGroupState,
-  writeGroupState,
-} from '../utils/watchlistGroups.js';
+  activeGroup,
+  activeGroupObj,
+  addMembers,
+  createGroup as createGroupStore,
+  deleteGroupById,
+  groups,
+  managerOpen as groupDlgOpen,
+  memberCount,
+  memberOf,
+  moveGroup as moveGroupStore,
+  removeMembers,
+  renameGroupById,
+  saveGroups as persistGroups,
+  setActiveGroup as setActiveGroupStore,
+  setValidStockIds,
+  targetGroups,
+  toggleMember,
+} from '../utils/groupStore.js';
 
 const props = defineProps({
   items: { type: Array, default: () => [] },
@@ -326,95 +338,34 @@ function saveOrder() {
   );
 }
 
-// ---------------- 分组（localStorage，标签式归属） ----------------
-const groups = ref([]);
-const activeGroup = ref('all');
-const groupDlgOpen = ref(false);
+// ---------------- 分组：状态在 groupStore 共享（侧栏 + 顶部栏） ----------------
 const newGroupName = ref('');
 const batchMode = ref(false);
 const batchDlgOpen = ref(false);
 const selectedIds = ref(new Set());
 const batchOp = ref('add');
 const batchTarget = ref('');
-
-(function restoreGroups() {
-  const v = readGroupState();
-  groups.value = v.groups;
-  activeGroup.value = v.active;
-})();
-
-const activeGroupObj = computed(() => groups.value.find((g) => g.id === activeGroup.value) || null);
-/** 批量操作可选目标：排除当前分组，避免「加入自己」 */
-const targetGroups = computed(() => groups.value.filter((g) => g.id !== activeGroup.value));
 const canApplyBatch = computed(() => selectedIds.value.size > 0
   && (batchOp.value === 'remove' ? !!activeGroupObj.value : !!batchTarget.value));
 
-function saveGroups() {
-  try {
-    writeGroupState({ groups: groups.value, active: activeGroup.value });
-  } catch {
-    ElMessage.error('分组保存失败，请检查浏览器存储权限');
-  }
-}
-
 function setActiveGroup(id) {
-  const next = id === 'all' || groups.value.some((g) => g.id === id) ? id : 'all';
-  activeGroup.value = next;
+  setActiveGroupStore(id);
   if (batchMode.value) clearSelection();
   kbIdx.value = -1;
-  saveGroups();
-}
-
-/** 按当前自选股列表计算分组真实成员数，已下市/移除的标的不计入 */
-function memberCount(g) {
-  const valid = new Set(props.items.map((i) => i.id));
-  return g.members.filter((id) => valid.has(id)).length;
-}
-
-function memberOf(g, id) {
-  return g.members.includes(id);
-}
-
-function addToGroup(gid, ids, persist = true) {
-  const g = groups.value.find((x) => x.id === gid);
-  if (!g) return false;
-  const merged = [...new Set([...g.members, ...ids])];
-  groups.value = groups.value.map((x) => (x.id === gid ? { ...x, members: merged } : x));
-  if (persist) saveGroups();
-  return true;
-}
-
-function removeFromGroup(gid, ids, persist = true) {
-  const g = groups.value.find((x) => x.id === gid);
-  if (!g) return false;
-  const drop = new Set(ids);
-  const kept = g.members.filter((id) => !drop.has(id));
-  groups.value = groups.value.map((x) => (x.id === gid ? { ...x, members: kept } : x));
-  if (persist) saveGroups();
-  return true;
 }
 
 function toggleGroup(id, gid) {
   closeMenu();
-  const g = groups.value.find((x) => x.id === gid);
-  if (!g) {
-    ElMessage.warning('分组不存在，可能已被删除');
-    return;
-  }
-  if (memberOf(g, id)) {
-    removeFromGroup(gid, [id]);
-    ElMessage.success(`已从「${g.name}」移出`);
-  } else {
-    addToGroup(gid, [id]);
-    ElMessage.success(`已加入「${g.name}」`);
-  }
+  const r = toggleMember(gid, id);
+  if (r.ok) ElMessage.success(r.msg);
+  else ElMessage.warning(r.msg);
 }
 
 function removeFromActive(id) {
   if (!activeGroupObj.value) return;
   closeMenu();
   const name = activeGroupObj.value.name;
-  removeFromGroup(activeGroup.value, [id]);
+  removeMembers(activeGroup.value, [id]);
   ElMessage.success(`已从「${name}」移出`);
 }
 
@@ -433,28 +384,17 @@ function viewGroup(id) {
 }
 
 function createGroup() {
-  const name = String(newGroupName.value || '').trim();
-  if (!name) {
-    ElMessage.warning('请输入分组名称');
+  const r = createGroupStore(newGroupName.value);
+  if (!r.ok) {
+    ElMessage.warning(r.msg);
     return;
   }
-  if (name.length > GROUP_NAME_MAX) {
-    ElMessage.warning(`分组名称最多 ${GROUP_NAME_MAX} 个字`);
-    return;
-  }
-  if (groups.value.some((g) => g.name.toLowerCase() === name.toLowerCase())) {
-    ElMessage.warning('分组名称已存在');
-    return;
-  }
-  groups.value = [...groups.value, { id: makeGroupId(), name, members: [] }];
   newGroupName.value = '';
-  saveGroups();
-  ElMessage.success(`已创建分组「${name}」`);
+  ElMessage.success(r.msg);
 }
 
 function moveGroup(index, dir) {
-  groups.value = moveGroupItem(groups.value, index, index + dir);
-  saveGroups();
+  moveGroupStore(index, dir);
 }
 
 async function renameGroup(g) {
@@ -473,10 +413,9 @@ async function renameGroup(g) {
         return true;
       },
     });
-    const name = String(value || '').trim();
-    groups.value = groups.value.map((x) => (x.id === g.id ? { ...x, name } : x));
-    saveGroups();
-    ElMessage.success('分组已重命名');
+    const r = renameGroupById(g.id, value);
+    if (r.ok) ElMessage.success(r.msg);
+    else ElMessage.warning(r.msg);
   } catch (e) {
     if (e !== 'cancel' && e !== 'close') ElMessage.warning(typeof e === 'string' ? e : '重命名失败');
   }
@@ -493,10 +432,9 @@ async function deleteGroup(g) {
   } catch {
     return;
   }
-  groups.value = groups.value.filter((x) => x.id !== g.id);
-  if (activeGroup.value === g.id) activeGroup.value = 'all';
-  saveGroups();
-  ElMessage.success(`已删除分组「${g.name}」`);
+  const r = deleteGroupById(g.id);
+  if (r.ok) ElMessage.success(r.msg);
+  else ElMessage.warning(r.msg);
 }
 
 // ---------------- 批量选择 ----------------
@@ -569,7 +507,7 @@ function applyBatch() {
       return;
     }
     const name = activeGroupObj.value.name;
-    removeFromGroup(activeGroup.value, ids);
+    removeMembers(activeGroup.value, ids);
     ElMessage.success(`已从「${name}」移出 ${ids.length} 只`);
     exitBatch();
     return;
@@ -580,10 +518,11 @@ function applyBatch() {
     return;
   }
   if (batchOp.value === 'move' && activeGroup.value !== 'all') {
-    removeFromGroup(activeGroup.value, ids, false);
+    removeMembers(activeGroup.value, ids, false);
   }
-  addToGroup(target.id, ids, false);
-  saveGroups();
+  addMembers(target.id, ids, false);
+  // 两个操作合并后统一落盘一次
+  persistGroups();
   ElMessage.success(`已${batchOp.value === 'move' ? '移动' : '加入'} ${ids.length} 只到「${target.name}」`);
   exitBatch();
 }
@@ -603,17 +542,12 @@ watch(
   { immediate: true },
 );
 
-/** 自选股清单变化时剔除分组里已不存在的成员；空列表不处理，避免启动早期误清 */
+/** 自选股清单变化时同步有效代码集，剔除分组里已不存在的成员 */
 watch(
   () => props.items.map((i) => i.id).join(','),
   () => {
-    const ids = props.items.map((i) => i.id);
-    if (!ids.length) return;
-    const pruned = pruneGroupMembers(groups.value, ids);
-    if (pruned !== groups.value) {
-      groups.value = pruned;
-      saveGroups();
-    }
+    if (!props.items.length) return;
+    setValidStockIds(props.items.map((i) => i.id));
   },
   { immediate: true },
 );

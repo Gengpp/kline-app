@@ -14,7 +14,7 @@ bash tools/ui_test_kline.sh
 - 直接跑 Node 脚本（跳过服务管理）：`node tools/ui_test_kline.cjs --url http://127.0.0.1:5273`
 - 退出码：`0` 全部通过，`1` 有失败（可接 CI / 自动化）
 
-## 二、覆盖用例（44 项）
+## 二、覆盖用例（46 项）
 
 > **被测标的固定为「立讯精密」（002475.SZ）**：页面加载后自动搜索并点选该股（用例 1b），
 > 后续单击/双击/键盘切换等用例均基于它；刷新（用例 5）后也会重新选回。
@@ -65,6 +65,8 @@ bash tools/ui_test_kline.sh
 | 39 | MACD 同花顺样式 | 显式把副图切回 MACD、选立讯精密；探针读内置 MACD 的 `styles`：`bars[0].upColor=#db3d40/downColor=#2eaa6a`、`lines[0]=#f58f24(lines[1]=#1a98fc)`；`getIndicators({paneId:'pane_ind'})` 含 `MACD_CROSS_MARK` 自绘标记、`createTooltipDataSource` 为函数（多色顶栏）、`.axis-canvas` 可见且像素非空（y 轴红绿刻度）；截图 `39-macd-ths-style.png` |
 | 40 | K线柱宽可调 | 清空 `kl-app-bar-space` 刷新 → 工具栏有「柱宽」按钮、弹层含 2~40 滑块 / ± 步进 / `4,8,14,24,32` 预设 / 自适应；点预设 24 → `getBarSpace()=24` 且 `ls=24`，点 `+` → 25；刷新后仍 25；点图表按 ↑ → 柱宽增大且工具栏/LS 同步为同一小数（31.25）；截图 `40-bar-space.png` |
 | 41 | 自选股分组 | 清空分组 key 刷新 → 分组栏有 `＋`、管理弹层空态「还没有分组」；建「半导体/测试组」→ 重名「半导体」被 `ElMessage` 拦截且 LS 仍 1 组；搜 588170 右键加入半导体 → 刷新后芯片与成员保持；筛选半导体 1 行/计数 1/228、空测试组提示「暂无标的+管理分组」；批量模式勾 2 行→分组操作加入半导体（成员 3）；588170 从半导体移动测试组（半导体剩 2 只且不含 588170）；重命名测试组→改名组；下移排序后 LS 顺序 `改名组,半导体`；删除半导体后回全部 228 行且 active key 清除；截图 `41-groups.png` / `41-group-empty.png` |
+| 42 | 分时虚框开关 | 选立讯精密日K → `getFenshiMark()` 开：`show=true/dates=196/drawn>0`；点「分时虚框」关：`show=false/drawn=0` 且 `kl-app-indicator-choice.fenshi=false`；再开：`drawn>0`/`fenshi=true`；截图 `42-fenshi-off.png` |
+| 43 | 页面顶部分组栏 | 清空分组 key 刷新 → `.group-topbar` 可见、空态含「还没有分组」；点顶部「＋分组」输入「顶栏组」→ 芯片出现；点「＋个股」→ 搜「科创半导体ETF华夏」→ 勾选添加 → LS 成员含 `588170.SH`；点顶部芯片「顶栏组」→ 侧栏只剩 588170；点「管理」→ 与侧栏共用的 `.group-dialog` 打开且行含「顶栏组」；截图 `43-group-topbar.png` |
 | 11 | 控制台 | 全程 0 报错 |
 
 ## 三、产出

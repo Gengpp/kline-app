@@ -1,5 +1,7 @@
 <template>
-  <div class="layout">
+  <div class="app-shell">
+    <GroupTopBar :items="items" />
+    <div class="layout">
     <StockList
       :items="items"
       :active-id="active ? active.id : ''"
@@ -90,6 +92,14 @@
             @click="dimKline = !dimKline"
           >
             弱化K线
+          </button>
+          <button
+            class="pbtn"
+            :class="{ on: showFenshiMark }"
+            title="日K上有本地分时的交易日显示淡蓝虚线框；关闭后不再绘制"
+            @click="showFenshiMark = !showFenshiMark"
+          >
+            分时虚框
           </button>
           <el-popover placement="bottom-start" :width="238" trigger="click" popper-class="bar-space-pop">
             <template #reference>
@@ -244,6 +254,7 @@
         :loading="loading"
         :avail-dates="availDates"
         :dim-kline="dimKline"
+        :show-fenshi-mark="showFenshiMark"
         :ma-params="maParams"
         :ma-colors="maColors"
         :float-shares="floatShares"
@@ -283,7 +294,7 @@
           </template>
           <em>（点{{ keyContext === 'chart' ? '左侧列表' : 'K线图' }}切换）</em>
         </span>
-        <span class="lg"><i class="legend-dot" />浅蓝虚框 = 有本地分时，双击看当日分时</span>
+        <span v-if="showFenshiMark" class="lg"><i class="legend-dot" />浅蓝虚框 = 有本地分时，双击看当日分时</span>
         <span class="lg"><i class="legend-bar" />亮黄 = 涨停（仅日K）</span>
       </footer>
     </main>
@@ -309,7 +320,7 @@
       :avail-dates="availDates"
       :theme="theme"
     />
-
+    </div>
   </div>
 </template>
 
@@ -317,13 +328,18 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import StockList from './components/StockList.vue';
+import GroupTopBar from './components/GroupTopBar.vue';
 import KlineChart from './components/KlineChart.vue';
 import IntradayDialog from './components/IntradayDialog.vue';
 import MultiDayIntraday from './components/MultiDayIntraday.vue';
 import SidePanel from './components/SidePanel.vue';
 import { getFloatShares, getHealth, getIntradayDates, getKline, getKlineFq, getQuote, getWatchlist } from './api';
 import { readOrderState, sortByOrder } from './utils/watchlistOrder.js';
+import { initGroupStore } from './utils/groupStore.js';
 import { applyThemeToDocument, readTheme, THEME_KEY } from './utils/theme.js';
+
+// 顶部栏与侧栏共享同一份分组状态，App 启动时先恢复 localStorage
+initGroupStore();
 
 const PERIODS = [
   { key: 'm5', label: '5分' },
@@ -360,6 +376,8 @@ function loadIndChoice() {
         sub: typeof v.sub === 'string' && SUB_IND_LIST.includes(v.sub) ? v.sub : null,
         dim: v.dim === true,
         chip: v.chip === true,
+        // 旧配置没有该字段 → 默认开启，保持原有「有分时就有虚框」行为
+        fenshi: v.fenshi !== false,
         ma: Array.isArray(v.ma) && v.ma.length ? v.ma.filter((n) => Number.isInteger(n) && n >= 1 && n <= 500) : null,
         maColors: Array.isArray(v.maColors) && v.maColors.length && v.maColors.every(hexOk) ? [...v.maColors] : null,
         fq: ['0', '1', '2'].includes(v.fq) ? v.fq : null,
@@ -378,6 +396,8 @@ const subInd = ref(saved.sub || 'MACD');
 const dimKline = ref(!!saved.dim);
 /** 筹码峰：在主图右侧叠加持仓成本分布（红=获利/绿=套牢，跟随十字光标） */
 const showChip = ref(!!saved.chip);
+/** 分时虚框：日 K 上本地有分时的交易日显示淡蓝虚框，可关闭 */
+const showFenshiMark = ref(saved.fenshi !== false);
 
 /**
  * K 线柱宽（klinecharts barSpace）：0=自适应（按可见约 120 根计算一次），2~40 为用户指定。
@@ -496,7 +516,7 @@ function applyMaParams() {
   maInput.value = arr.join(',');
 }
 
-watch([mainInds, subInd, dimKline, showChip, maParams, maColors, fq], () => {
+watch([mainInds, subInd, dimKline, showChip, showFenshiMark, maParams, maColors, fq], () => {
   localStorage.setItem(
     IND_KEY,
     JSON.stringify({
@@ -504,6 +524,7 @@ watch([mainInds, subInd, dimKline, showChip, maParams, maColors, fq], () => {
       sub: subInd.value,
       dim: dimKline.value,
       chip: showChip.value,
+      fenshi: showFenshiMark.value,
       ma: maParams.value,
       maColors: maColors.value,
       fq: fq.value,
@@ -796,9 +817,17 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.layout {
-  display: flex;
+.app-shell {
   height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.layout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
   overflow: hidden;
 }
 
