@@ -3,14 +3,14 @@
 量化 K 线看盘工具：本地数据管道（新浪/东财/腾讯源采集 + SQLite）+ Node/Express API + Vue3/klinecharts 前端。仓库：`git@github.com:Gengpp/kline-app.git`（main 分支）。
 
 - 使用说明与界面截图：`docs/K线看盘系统说明.md`
-- UI 回归测试：`bash tools/ui_test_kline.sh`（说明见 `docs/UI回归测试说明.md`，40 用例）
+- UI 回归测试：`bash tools/ui_test_kline.sh`（说明见 `docs/UI回归测试说明.md`，41 用例）
 - 项目约定：开发完一个任务直接 commit + push；UI 改动须真实浏览器实测后再交付
 
 ---
 
 # 功能清单（已完成项）
 
-> 截止：2026-12-08 ｜ 按时间倒序迭代，功能均以浏览器实测为准
+> 截止：2026-12-11 ｜ 按时间倒序迭代，功能均以浏览器实测为准
 > 只收录**已开发完成并实测验证**的功能，未覆盖项单独标注。
 
 ## 一、前端看盘功能迭代
@@ -53,6 +53,7 @@
 | 34 | 自选股 ETF 分类 | 左侧分类芯片行新增「ETF」（全部/A股/**ETF**/港股/期货/板块/指数），一键只看 ETF；列表行代码旁标签同步显示 `ETF`（原全部混在 A 股里） | 本次 | 后端 `kindOf()`：市场字段 `沪基金/深基金` → `kind='etf'`（92 只；必须在 `.SH/.SZ→A股` 规则前判断）；`periods` 与 A 股同构（多周期文件过滤）；前端 StockList 芯片数组加 `etf`；`fqAvailable` 兼容 etf（ETF 分红除权同样需要复权切换，避免功能回退）；转债（深其他）仍归 A 股 | 浏览器实测：点 ETF → 92 行全带 ETF 标签、切回全部 → 228 不变；`/api/watchlist` 重启后分布 `ashare:110, etf:92, hk:6, bk:10, fut:6, glb:3, na:1`；ETF periods 8 周期完整无回退；回归 38/38（用例36） |
 | 35 | K线最低价指标（LOWLINE） | 主图新增可勾选自定义指标「K线最低价」：把每根 bar 的最低价连成青色（`#00bcd4`）2px 折线，与主图共用价格轴，图例/十字光标自动带数值；与橙色收盘价线、各色 MA 区分 | 本次 | KlineChart.vue 仿 `CLINE` 用 `registerIndicator` 注册 `LOWLINE`（`series:'price'`、`figures:[{key:'low',type:'line'}]`、`calc` 取 `d.low`）；App.vue `MAIN_IND_LIST`/`MAIN_IND_LABEL` 加入并复用既有勾选持久化；菜单项与按 id 增量增删逻辑不变 | 浏览器实测：菜单含「K线最低价」、勾选后 `ls.main` 含 `LOWLINE`、`getIndicators({paneId:'candle_pane'})` 命中 id/name=`LOWLINE`、刷新保持；回归 38/39（用例37 通过；用例34 因当日采集把分时历史由 196 日截到 16 日而失败，与本功能无关） |
 | 36 | K线最高价指标（HIGHLINE） | 主图新增可勾选自定义指标「K线最高价」：把每根 bar 的最高价连成玫红（`#ff4d6d`）2px 折线，与主图共用价格轴，图例/十字光标自动带数值；与青色最低价线、橙色收盘价线、各色 MA 区分 | 本次 | KlineChart.vue 仿 `LOWLINE` 用 `registerIndicator` 注册 `HIGHLINE`（`figures:[{key:'high',type:'line'}]`、`calc` 取 `d.high`、`series:'price'`）；App.vue `MAIN_IND_LIST`/`MAIN_IND_LABEL` 加入并复用既有勾选持久化 | 浏览器实测：菜单含「K线最高价」、勾选后 `ls.main` 含 `HIGHLINE`、`getIndicators()` 命中 id/name=`HIGHLINE`、刷新保持；像素采样玫红图例 608px / 主图折线 1987px；回归 39/40（用例38 通过；用例34 仍是分时历史被截断的已知数据回退） |
+| 37 | 筹码峰不再遮挡 K 线 | 开启「筹码峰」时 K 线绘图区右侧自动留出筹码区宽度，蜡烛/影线不再被红绿筹码柱覆盖；关闭后绘图区恢复满宽。筹码峰仍与主图价格轴严格对齐、随十字光标联动 | 本次 | KlineChart.vue 把筹码宽度常量（CHIP_W=110 / RIGHT_PAD_CHIP=76）提到脚本顶部，`buildStyles(theme, chipOn)` 按开关设置 `yAxis.size`（开=`CHIP_W+RIGHT_PAD_CHIP+4`=190 / 关=`auto`）：klinecharts 绘图区右边界被推到 `w-190`，筹码区固定画在 `[w-186, w-76]` 完全落在绘图区之外；init / 主题切换 / showChip 三处统一重建样式；drawChip 坐标改用共享常量 | 浏览器实测：`getStyles().yAxis.size` 开=190 / 关=auto，截图 `docs/images/看盘-筹码峰不遮挡K线.png` 显示 K 线右端与筹码区有清晰空白、价格标签在最右侧；回归 41/41（新增用例31/31b 断言） |
 
 配套改动：
 
@@ -70,7 +71,7 @@
 | 4 | 盘中实时增量 | launchd 每 5 分钟拉分时 1m/5m；三层闸门（周末/时间窗 → 交易日联网 → 拉取）+ 仅分时 + 尾根覆盖；脚本 `tools/intraday_live.sh` + `tools/install_live_scheduler.sh` |
 | 5 | 尾根覆盖修正 | `tools/intraday_fetch.py --incr` 同时间戳覆盖最新一根，避免进行中 bar 污染当日 VWAP |
 | 6 | 数据整体备份 | `tools/backup_data.sh`：./data rsync 镜像到 `/Users/jackman/Gemini/A-Kline/data`，含文件数校验，已挂进两条自动化 |
-| 7 | UI 回归测试 | `tools/ui_test_kline.sh` + `tools/ui_test_kline.cjs`：33 用例（playwright + 系统 Chrome），截图落 `data/logs/ui_test/` |
+| 7 | UI 回归测试 | `tools/ui_test_kline.sh` + `tools/ui_test_kline.cjs`：41 用例（playwright + 系统 Chrome），截图落 `data/logs/ui_test/` |
 | 8 | 分时量额口径修复 + 索引自动失效 | 东财成交量按品种换算（股票 ×100 / 转债 ×10 / 指数 ×1）+ 量额比自校准；`tools/fix_intraday_units.py` 修历史（带日线量校验与回滚）；后端分时索引改为按 `data/intraday/` 目录指纹失效，采集完成刷新即可见 |
 | 9 | 盘中采集故障修复（八进制 + 依赖兜底）+ 采集成功写 `data/last_update.json` 供前端新鲜度展示 | 见功能清单 #27 | 本次 | `tools/intraday_live.sh`、`tools/intraday_fetch.py`、`kline-app/server/src/store.js`/`index.js` | launchd 用 /usr/bin/python3 跑通（urllib 兜底，无需 scrapling） |
 

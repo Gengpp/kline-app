@@ -60,6 +60,15 @@
  */
 let persistedBarSpace = 0;
 
+/**
+ * 筹码峰宽度 / 价格轴预留宽度：
+ * 筹码峰画在主图右侧 [w-RIGHT_PAD_CHIP-CHIP_W, w-RIGHT_PAD_CHIP]，开启时把右侧 yAxis
+ * 宽度设为 CHIP_W + RIGHT_PAD_CHIP，使绘图区右边界左移到筹码区之外，K 线不再被覆盖。
+ */
+const CHIP_W = 110;
+const RIGHT_PAD_CHIP = 76;
+const CHIP_AXIS_SIZE = CHIP_W + RIGHT_PAD_CHIP + 4; // 190：多留 4px 间隙
+
 /** 副图默认高度（比 klinecharts 默认明显加高，避免成交量/MACD 挤成一条缝） */
 const PANE_H_DEFAULT = { vol: 120, ind: 140 };
 const PANE_H_MIN = 70;
@@ -443,7 +452,7 @@ function pricePrecisionOf(bars) {
  * klinecharts 的完整样式由主题调色板生成。
  * 最高点 / 最低点 label：高饱和红 / 绿 + 加粗，解决原来 MUTED 灰色看不清的问题。
  */
-function buildStyles(theme) {
+function buildStyles(theme, chipOn) {
   const p = chartPalette(theme);
   const upBars = p.up.replace(')', ',0.85)').replace('rgb(', 'rgba(');
   const downBars = p.down.replace(')', ',0.85)').replace('rgb(', 'rgba(');
@@ -521,6 +530,8 @@ function buildStyles(theme) {
       tickText: { show: true, color: p.axisText, size: 11, family: 'inherit', weight: 'normal' },
     },
     yAxis: {
+      // 开启筹码峰时加宽右侧价格轴，把绘图区右边界推到筹码区左侧，避免 K 线被筹码覆盖
+      size: chipOn ? CHIP_AXIS_SIZE : 'auto',
       axisLine: { show: false, color: p.line, size: 1 },
       tickLine: { show: false, color: p.line, size: 1, length: 3 },
       tickText: { show: true, color: p.axisText, size: 11, family: 'inherit', weight: 'normal' },
@@ -973,8 +984,6 @@ function onZoomKeydown(e) {
 const chipEl = ref(null);
 /** 最近一次筹码计算结果，供调试/回归读取 */
 let chipInfo = null;
-/** 筹码图占主图宽度的比例上限（px），柱从左到右 = 筹码量从小到大 */
-const CHIP_W = 110;
 
 /**
  * 绘制筹码峰：Y 与主图价格轴严格对齐（convertToPixel + absolute:true），
@@ -1013,9 +1022,9 @@ function drawChip() {
   const cs = chart.getSize(PANE_MAIN);
   const mainTop = cs && Number.isFinite(cs.top) ? cs.top : 0;
   const mainH = cs && Number.isFinite(cs.height) ? cs.height : h;
-  // 价格轴标签贴在容器右缘（约 68px 宽），筹码柱必须止于轴之前，否则盖住数字
-  const rightPad = 76;
-  const x0 = w - rightPad - CHIP_W;
+  // 筹码区固定画在 [w-76-CHIP_W, w-76]；开启筹码峰时 yAxis.size 已加宽到 CHIP_AXIS_SIZE，
+  // klinecharts 绘图区右边界被推到 w-190（筹码区左侧），因此 K 线不会画进筹码区。
+  const x0 = w - RIGHT_PAD_CHIP - CHIP_W;
 
   // 半透明底板（右缘不超过 x0+CHIP_W，留 2px 给价格轴）
   const p = pal.value;
@@ -1157,7 +1166,7 @@ function onDomDblclick(e) {
 onMounted(() => {
   chart = init(el.value, {
     locale: 'zh-CN',
-    styles: buildStyles(props.theme),
+    styles: buildStyles(props.theme, props.showChip),
     layout: { barSpaceLimit: { min: 1, max: 40 } },
   });
   if (!chart) return;
@@ -1270,16 +1279,23 @@ watch(
   () => nextTick(applyPaneColors),
   { deep: true },
 );
+/** 筹码峰开关：重设整套样式（右侧价格轴宽度随开关变化）后再重绘筹码 */
 watch(
   () => props.showChip,
-  () => nextTick(scheduleChip),
+  () => nextTick(() => {
+    if (!chart) return;
+    chart.setStyles(buildStyles(props.theme, props.showChip));
+    applyDim();
+    applyMarks();
+    scheduleChip();
+  }),
 );
 /** 主题切换：重设整套 canvas 样式，再按弱化状态覆盖蜡烛/标签色并重绘标记 */
 watch(
   () => props.theme,
   () => nextTick(() => {
     if (!chart) return;
-    chart.setStyles(buildStyles(props.theme));
+    chart.setStyles(buildStyles(props.theme, props.showChip));
     applyDim();
     applyMarks();
     applyLimitFlags();
