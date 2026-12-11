@@ -14,7 +14,7 @@ bash tools/ui_test_kline.sh
 - 直接跑 Node 脚本（跳过服务管理）：`node tools/ui_test_kline.cjs --url http://127.0.0.1:5273`
 - 退出码：`0` 全部通过，`1` 有失败（可接 CI / 自动化）
 
-## 二、覆盖用例（43 项）
+## 二、覆盖用例（44 项）
 
 > **被测标的固定为「立讯精密」（002475.SZ）**：页面加载后自动搜索并点选该股（用例 1b），
 > 后续单击/双击/键盘切换等用例均基于它；刷新（用例 5）后也会重新选回。
@@ -55,7 +55,7 @@ bash tools/ui_test_kline.sh
 | 30 | 搜索框键盘导航 | 输入「电」→ 连按 ↓ 高亮 3 个不同 id 逐行移动（600863→600089→000823→300739）；Enter 选中末次高亮（顶栏代码=该 id）、搜索框清空、高亮消失；输入后 Escape → 清空回 228 行 |
 | 31 | 筹码峰 | localStorage 开启→刷新→选立讯精密：按钮 on、canvas 有绘制采样且红/绿像素均>0；getChipInfo 120 格、peak=1、获利比例∈[0,1]、90%区间包住均价；悬停图表左侧 upto 799→更早且现价变化；**不遮挡：`getStyles().yAxis.size=190`（≥180），绘图区右边界推到筹码区左侧**；刷新保持；截图 `31-chip-peak.png` |
 | 31b | 筹码关闭恢复轴宽 | 关闭筹码峰后 `getStyles().yAxis.size` 恢复 `auto`（绘图区回到满宽），验证不遮挡是双向的 |
-| 32 | 高低点 label 最红最绿 | `getPriceMark()` 断言暗黑下 high=`#ff0000`、low=`#00ff00`，且两者 `textWeight=bold` |
+| 32 | 高低点 label 最红最绿 | `getPriceMark()` 断言暗黑下 high=`#ff0000`、low=`#00ff00`，且两者 `textWeight=bold`、`textSize=32`（2026-12-11 由 16px 翻倍） |
 | 33 | 暗黑/白亮模式切换 | 起始暗黑：`data-theme=dark`、`html.dark`、body `rgb(13,17,23)`、按钮文案「白亮」、low=`#00ff00` → 点按钮：light、无 dark class、body `rgb(244,246,250)`、按钮「暗黑」、`kl-app-theme=light`、high 仍 `#ff0000` / low `#009a48`、图表 canvas 仍在；白亮下打开连续分时断言 ECharts 重绘 → 刷新仍 light → 切回 dark；截图 `33-theme-dark.png` / `33-theme-light.png` / `33-theme-light-continuous.png` |
 | 34 | 连续分时分片 + Y 轴自适应 | 选立讯精密打开连续分时：`getZoomWindow()` 断言 total≤10、totalDays≥100（数据完整时≈196）、offset=0、hasMore=true、头部含「N 个交易日」且有翻页按钮；Y 轴 `[min,max]` 有限且 span < max×60%（贴合可见价格不压扁）；点「◀ 更早」offset→1 且日期前移、点「最新 ▶」offset→0 且日期恢复首屏；截图 `34-intraday-window-yaxis.png`。⚠️ 2026-12-08 收盘采集把分时历史由 196 日截到最近 15 日（当前 totalDays≈16），此断言会 FAIL，属数据回退而非功能缺陷 |
 | 35 | 分时状态（空/失败/重试恢复） | route 拦截 window 接口：空 days → 显示「暂无分时数据」；500「模拟故障」→ 错误提示 + 重试按钮、重试仍失败保持错误态；取消拦截点重试 → `.chart canvas` 恢复。预期控制台 500 噪声在用例内剔除不污染用例 11 |
@@ -64,6 +64,7 @@ bash tools/ui_test_kline.sh
 | 38 | K线最高价指标（HIGHLINE） | 先把 `kl-app-indicator-choice.main` 中的 `HIGHLINE` 剔除并刷新，确保从「未勾选」起；主图指标菜单含「K线最高价」且初始未勾选 → 勾选后 `ls.main` 含 `HIGHLINE`、`getIndicators({paneId:'candle_pane'})` 命中 id/name=`HIGHLINE`（shortName 最高价）→ 刷新后勾选与画布指标均保持 → 还原配置；截图 `38-highline.png` |
 | 39 | MACD 同花顺样式 | 显式把副图切回 MACD、选立讯精密；探针读内置 MACD 的 `styles`：`bars[0].upColor=#db3d40/downColor=#2eaa6a`、`lines[0]=#f58f24(lines[1]=#1a98fc)`；`getIndicators({paneId:'pane_ind'})` 含 `MACD_CROSS_MARK` 自绘标记、`createTooltipDataSource` 为函数（多色顶栏）、`.axis-canvas` 可见且像素非空（y 轴红绿刻度）；截图 `39-macd-ths-style.png` |
 | 40 | K线柱宽可调 | 清空 `kl-app-bar-space` 刷新 → 工具栏有「柱宽」按钮、弹层含 2~40 滑块 / ± 步进 / `4,8,14,24,32` 预设 / 自适应；点预设 24 → `getBarSpace()=24` 且 `ls=24`，点 `+` → 25；刷新后仍 25；点图表按 ↑ → 柱宽增大且工具栏/LS 同步为同一小数（31.25）；截图 `40-bar-space.png` |
+| 41 | 自选股分组 | 清空分组 key 刷新 → 分组栏有 `＋`、管理弹层空态「还没有分组」；建「半导体/测试组」→ 重名「半导体」被 `ElMessage` 拦截且 LS 仍 1 组；搜 588170 右键加入半导体 → 刷新后芯片与成员保持；筛选半导体 1 行/计数 1/228、空测试组提示「暂无标的+管理分组」；批量模式勾 2 行→分组操作加入半导体（成员 3）；588170 从半导体移动测试组（半导体剩 2 只且不含 588170）；重命名测试组→改名组；下移排序后 LS 顺序 `改名组,半导体`；删除半导体后回全部 228 行且 active key 清除；截图 `41-groups.png` / `41-group-empty.png` |
 | 11 | 控制台 | 全程 0 报错 |
 
 ## 三、产出

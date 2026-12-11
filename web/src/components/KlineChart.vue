@@ -576,9 +576,9 @@ function buildStyles(theme, chipOn) {
       },
       priceMark: {
         show: true,
-        // 当前窗口最高 / 最低：最红、最绿（弱化 K 线模式下也不淡化），16px 加粗保证清晰可读
-        high: { show: true, color: p.highLabel, textSize: 16, textFamily: 'inherit', textWeight: 'bold' },
-        low: { show: true, color: p.lowLabel, textSize: 16, textFamily: 'inherit', textWeight: 'bold' },
+        // 当前窗口最高 / 最低：最红、最绿（弱化 K 线模式下也不淡化），32px 加粗（用户反馈 16px 仍太小，放大一倍）
+        high: { show: true, color: p.highLabel, textSize: 32, textFamily: 'inherit', textWeight: 'bold' },
+        low: { show: true, color: p.lowLabel, textSize: 32, textFamily: 'inherit', textWeight: 'bold' },
         last: {
           show: true,
           upColor: p.up,
