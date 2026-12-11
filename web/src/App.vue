@@ -91,6 +91,41 @@
           >
             弱化K线
           </button>
+          <el-popover placement="bottom-start" :width="238" trigger="click" popper-class="bar-space-pop">
+            <template #reference>
+              <button class="pbtn" :class="{ on: barSpace > 0 }" title="调整 K 线蜡烛柱宽（2~40px），与键盘缩放共用同一状态并持久化">
+                <span class="bar-space-icon">↔</span>柱宽 {{ barSpaceText }}
+              </button>
+            </template>
+            <div class="bar-space-body">
+              <div class="bar-space-title">K线柱宽 <span class="num">{{ barSpaceText }} px</span></div>
+              <div class="bar-space-row">
+                <button class="bar-step" title="变窄 1px" @click="setBarSpace(shownBarSpace - 1)">−</button>
+                <input
+                  class="bar-space-range"
+                  type="range"
+                  min="2"
+                  max="40"
+                  step="1"
+                  :value="shownBarSpace"
+                  title="拖动调整柱宽"
+                  @input="setBarSpace($event.target.value)"
+                />
+                <button class="bar-step" title="变宽 1px" @click="setBarSpace(shownBarSpace + 1)">+</button>
+              </div>
+              <div class="bar-space-presets">
+                <button
+                  v-for="p in [4, 8, 14, 24, 32]"
+                  :key="p"
+                  class="bar-preset"
+                  :class="{ on: barSpace === p }"
+                  @click="setBarSpace(p)"
+                >{{ p }}</button>
+                <button class="bar-auto" @click="setBarSpace(0)">自适应</button>
+              </div>
+              <div class="bar-space-tip">点图表后按 ↑/↓ 也可缩放；设置刷新保持</div>
+            </div>
+          </el-popover>
           <button
             class="pbtn"
             :class="{ on: showChip }"
@@ -216,6 +251,8 @@
         :key-context="keyContext"
         :show-chip="showChip"
         :theme="theme"
+        :bar-space="barSpace"
+        @update:bar-space="onBarSpaceUpdate"
         @pick-bar="openIntraday"
         @chart-focus="keyContext = 'chart'"
       />
@@ -341,6 +378,52 @@ const subInd = ref(saved.sub || 'MACD');
 const dimKline = ref(!!saved.dim);
 /** 筹码峰：在主图右侧叠加持仓成本分布（红=获利/绿=套牢，跟随十字光标） */
 const showChip = ref(!!saved.chip);
+
+/**
+ * K 线柱宽（klinecharts barSpace）：0=自适应（按可见约 120 根计算一次），2~40 为用户指定。
+ * 与键盘 ↑/↓ 缩放共用同一状态，切标的/周期/刷新均保持。
+ */
+const BAR_SPACE_KEY = 'kl-app-bar-space';
+const BAR_SPACE_FALLBACK = 8;
+function loadBarSpace() {
+  try {
+    const raw = localStorage.getItem(BAR_SPACE_KEY);
+    if (raw == null) return 0;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 2 && n <= 40 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+function normalizeBarSpace(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  // 键盘 ↑/↓ 缩放得到的是小数柱宽，保留精度避免工具栏回传时把锚点缩放「吸整」
+  return Math.max(2, Math.min(40, n));
+}
+const barSpace = ref(loadBarSpace());
+/** 弹层滑块/按钮展示的实际宽度：自适应时由图表算出后回写 */
+const shownBarSpace = ref(barSpace.value || BAR_SPACE_FALLBACK);
+function setBarSpace(v) {
+  const s = normalizeBarSpace(v);
+  barSpace.value = s;
+  if (s > 0) shownBarSpace.value = s;
+}
+/** 工具栏展示取整，内部保留键盘缩放的小数精度 */
+const barSpaceText = computed(() => Math.round(shownBarSpace.value));
+/** 图表内键盘缩放/自适应计算出的实际柱宽 → 同步工具栏与 localStorage */
+function onBarSpaceUpdate(v) {
+  const s = normalizeBarSpace(v);
+  if (!s) return;
+  shownBarSpace.value = s;
+  if (barSpace.value !== s) barSpace.value = s;
+}
+watch(barSpace, (v) => {
+  try {
+    if (v > 0) localStorage.setItem(BAR_SPACE_KEY, String(v));
+    else localStorage.removeItem(BAR_SPACE_KEY);
+  } catch { /* 忽略 */ }
+}, { immediate: true });
 
 /** MA 均线周期参数：默认 5/10/20/60，可在菜单里自定义（如 5,20,55,233） */
 const MA_DEFAULT = [5, 10, 20, 60];
@@ -915,6 +998,15 @@ onBeforeUnmount(() => {
   border-color: var(--accent);
 }
 
+/* 柱宽按钮：↔ 图标提示「横向调整」 */
+.bar-space-icon {
+  display: inline-block;
+  margin-right: 4px;
+  color: var(--muted);
+  font-size: 13px;
+  vertical-align: -1px;
+}
+
 /* 均线颜色按钮：小色点预览当前每条均线的颜色 */
 .ma-dots {
   display: inline-flex;
@@ -1018,6 +1110,88 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
+/* K线柱宽弹层（el-popover 默认挂 body 下，需全局样式） */
+.bar-space-pop .bar-space-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bar-space-pop .bar-space-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.bar-space-pop .bar-space-title .num {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--accent);
+}
+.bar-space-pop .bar-space-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bar-space-pop .bar-step {
+  width: 24px;
+  height: 22px;
+  flex: none;
+  padding: 0;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--text-strong);
+  background: var(--panel-3);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.bar-space-pop .bar-step:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.bar-space-pop .bar-space-range {
+  flex: 1;
+  min-width: 0;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.bar-space-pop .bar-space-presets {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.bar-space-pop .bar-preset,
+.bar-space-pop .bar-auto {
+  flex: 1;
+  padding: 3px 0;
+  font-size: 11px;
+  color: var(--text-dim);
+  background: var(--panel-3);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.bar-space-pop .bar-preset.on {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.bar-space-pop .bar-auto {
+  flex: 1.4;
+}
+.bar-space-pop .bar-preset:hover,
+.bar-space-pop .bar-auto:hover {
+  border-color: var(--accent);
+}
+.bar-space-pop .bar-space-tip {
+  font-size: 10px;
+  color: var(--muted-2);
+  line-height: 1.4;
+}
+
 /* 均线颜色弹层（el-popover 默认挂 body 下，需全局样式） */
 .ma-colors-pop .ma-colors-body {
   display: flex;

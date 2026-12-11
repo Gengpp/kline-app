@@ -14,7 +14,7 @@ bash tools/ui_test_kline.sh
 - 直接跑 Node 脚本（跳过服务管理）：`node tools/ui_test_kline.cjs --url http://127.0.0.1:5273`
 - 退出码：`0` 全部通过，`1` 有失败（可接 CI / 自动化）
 
-## 二、覆盖用例（42 项）
+## 二、覆盖用例（43 项）
 
 > **被测标的固定为「立讯精密」（002475.SZ）**：页面加载后自动搜索并点选该股（用例 1b），
 > 后续单击/双击/键盘切换等用例均基于它；刷新（用例 5）后也会重新选回。
@@ -42,7 +42,7 @@ bash tools/ui_test_kline.sh
 | 17 | Y轴清晰+均线颜色自定义 | 全部 canvas 右侧亮像素 > 20（价格轴浅色生效）；颜色弹层 4 条→改 MA 参数后 6 条、MA5 改洋红持久化 |
 | 18 | 连续分时内联展示 | 点按钮后无弹窗、K线画布消失、状态栏绿色徽章；点返回K线恢复画布 |
 | 19 | 连续分时默认5日+缩放 | `getZoomWindow` 读 dataZoom：默认窗口起点=倒数第5交易日起点、终点=末点、可见日期为最近5日；滚轮缩放与左键拖动平移均改变窗口百分比 |
-| 20 | K线缩放跨标的保持 | `getBarSpace` 读柱宽：↑缩放后柱宽增大；切启明星辰、切回立讯柱宽均不变（模块级 `persistedBarSpace`） |
+| 20 | K线缩放跨标的保持 | `getBarSpace` 读柱宽：↑缩放后柱宽增大；切启明星辰、切回立讯柱宽均不变（模块级 `persistedBarSpace` + 小数精度不取整，并回写 `kl-app-bar-space`） |
 | 21 | 副图高度默认+拖动持久化 | 清空 `kl-app-pane-heights` 刷新后默认 VOL=120/IND=140；鼠标拖动主图/VOL 分隔条 → VOL 高度实时改变、写入 localStorage；刷新、切副图指标 MACD→KDJ 后高度保持（模块级 `persistedPaneH` + 原生 `onPaneDrag`） |
 | 22 | 拖动后渲染正常 | canvas 数 ≥12、主图高度自适应仍 >300px（K线与指标未因拖动错乱） |
 | 23 | 方向键切柱+右键+锚点缩放 | `getFocusBar` 读选中柱：← -1 / → +1 逐根精确、面板时间随柱变化；右键 → 选中柱右移一根；↑ 缩放后柱宽增大且面板 x 位置不变（锚点保持）、bar 不变 |
@@ -63,6 +63,7 @@ bash tools/ui_test_kline.sh
 | 37 | K线最低价指标（LOWLINE） | 先把 `kl-app-indicator-choice.main` 中的 `LOWLINE` 剔除并刷新，确保从「未勾选」起；主图指标菜单含「K线最低价」且初始未勾选 → 勾选后 `ls.main` 含 `LOWLINE`、`getIndicators({paneId:'candle_pane'})` 命中 id/name=`LOWLINE`（shortName 最低价）→ 刷新后勾选与画布指标均保持 → 还原配置；截图 `37-lowline.png` |
 | 38 | K线最高价指标（HIGHLINE） | 先把 `kl-app-indicator-choice.main` 中的 `HIGHLINE` 剔除并刷新，确保从「未勾选」起；主图指标菜单含「K线最高价」且初始未勾选 → 勾选后 `ls.main` 含 `HIGHLINE`、`getIndicators({paneId:'candle_pane'})` 命中 id/name=`HIGHLINE`（shortName 最高价）→ 刷新后勾选与画布指标均保持 → 还原配置；截图 `38-highline.png` |
 | 39 | MACD 同花顺样式 | 显式把副图切回 MACD、选立讯精密；探针读内置 MACD 的 `styles`：`bars[0].upColor=#db3d40/downColor=#2eaa6a`、`lines[0]=#f58f24(lines[1]=#1a98fc)`；`getIndicators({paneId:'pane_ind'})` 含 `MACD_CROSS_MARK` 自绘标记、`createTooltipDataSource` 为函数（多色顶栏）、`.axis-canvas` 可见且像素非空（y 轴红绿刻度）；截图 `39-macd-ths-style.png` |
+| 40 | K线柱宽可调 | 清空 `kl-app-bar-space` 刷新 → 工具栏有「柱宽」按钮、弹层含 2~40 滑块 / ± 步进 / `4,8,14,24,32` 预设 / 自适应；点预设 24 → `getBarSpace()=24` 且 `ls=24`，点 `+` → 25；刷新后仍 25；点图表按 ↑ → 柱宽增大且工具栏/LS 同步为同一小数（31.25）；截图 `40-bar-space.png` |
 | 11 | 控制台 | 全程 0 报错 |
 
 ## 三、产出

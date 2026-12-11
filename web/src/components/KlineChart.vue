@@ -139,8 +139,10 @@ const props = defineProps({
   showChip: { type: Boolean, default: false },
   /** 主题：dark / light，决定 canvas 侧全部颜色（CSS 变量对 canvas 无效） */
   theme: { type: String, default: 'dark' },
+  /** K 线柱宽（barSpace）：0=自适应（可见约 120 根），2~40 由工具栏/键盘缩放指定 */
+  barSpace: { type: Number, default: 0 },
 });
-const emit = defineEmits(['pick-bar', 'chart-focus']);
+const emit = defineEmits(['pick-bar', 'chart-focus', 'update:barSpace']);
 
 /** 当前主题调色板：所有 canvas 绘制都从这里取色 */
 const pal = computed(() => chartPalette(props.theme));
@@ -977,8 +979,10 @@ function applyMacdStyle() {
 }
 
 const DEFAULT_OFFSET_RIGHT = 80; // klinecharts 默认右距：K 线贴右侧显示
-/** 当前柱宽（barSpace）：fitVisible 设定初始值，↑/↓ 在此基础上缩放 */
-let curBarSpace = persistedBarSpace; // 延续上次的缩放程度，切标的/周期不归零
+/** 当前柱宽（barSpace）：优先用外部持久化设置，0 时由 fitVisible 自适应 */
+let curBarSpace = props.barSpace > 0 ? props.barSpace : persistedBarSpace;
+/** 最近一次回写给外层的值：避免外层 v-model 回传时再次 setBarSpace，打断键盘锚点缩放的小数精度 */
+let lastEmittedBarSpace = null;
 
 /**
  * 应用柱宽并同步右距。scale=false（默认）直接设绝对值；K 线铺不满绘图区时左对齐。
@@ -986,6 +990,7 @@ let curBarSpace = persistedBarSpace; // 延续上次的缩放程度，切标的/
  */
 function applyBarSpace(space) {
   if (!chart || !el.value) return;
+  // 保留小数：↑/↓ 锚点缩放得到的是小数柱宽，取整会让切标的后柱宽跳变
   const s = Math.max(1, Math.min(40, space));
   curBarSpace = s;
   persistedBarSpace = s;
@@ -998,6 +1003,9 @@ function applyBarSpace(space) {
   } catch {
     /* 版本差异时忽略，库会自行适配 */
   }
+  // 回写工具栏：键盘缩放、自适应首次计算与外部设置共用同一份显示/持久化状态
+  lastEmittedBarSpace = s;
+  emit('update:barSpace', s);
 }
 
 /** 让可见区域约等于 VISIBLE_BARS 根，避免 800 根挤在一起（仅首次加载、无历史缩放时用） */
@@ -1037,6 +1045,8 @@ function zoomBy(dir) {
   if (Number.isFinite(bs) && bs > 0) {
     curBarSpace = bs;
     persistedBarSpace = bs;
+    lastEmittedBarSpace = bs;
+    emit('update:barSpace', bs);
   }
   // 十字光标与悬浮面板同步回锚点柱
   selectBar(anchor);
@@ -1534,6 +1544,27 @@ watch(
     applyMacdStyle();
     scheduleChip();
   }),
+);
+/** 工具栏柱宽设置：0=重新自适应；>0 立即应用（本组件自己回写的值跳过，保留小数精度） */
+watch(
+  () => props.barSpace,
+  (v) => {
+    const s = Number(v);
+    if (!Number.isFinite(s) || s < 0) return;
+    if (lastEmittedBarSpace != null && Math.abs(s - lastEmittedBarSpace) < 1e-6) {
+      lastEmittedBarSpace = null;
+      return;
+    }
+    if (s === 0) {
+      curBarSpace = 0;
+      persistedBarSpace = 0;
+      if (chart) nextTick(fitVisible);
+      return;
+    }
+    const t = Math.max(1, Math.min(40, s));
+    if (chart && Math.abs(t - curBarSpace) > 1e-6) nextTick(() => applyBarSpace(t));
+  },
+  { immediate: true },
 );
 watch(
   () => props.floatShares,

@@ -3,7 +3,7 @@
 量化 K 线看盘工具：本地数据管道（新浪/东财/腾讯源采集 + SQLite）+ Node/Express API + Vue3/klinecharts 前端。仓库：`git@github.com:Gengpp/kline-app.git`（main 分支）。
 
 - 使用说明与界面截图：`docs/K线看盘系统说明.md`
-- UI 回归测试：`bash tools/ui_test_kline.sh`（说明见 `docs/UI回归测试说明.md`，42 用例）
+- UI 回归测试：`bash tools/ui_test_kline.sh`（说明见 `docs/UI回归测试说明.md`，43 用例）
 - 项目约定：开发完一个任务直接 commit + push；UI 改动须真实浏览器实测后再交付
 
 ---
@@ -55,11 +55,12 @@
 | 36 | K线最高价指标（HIGHLINE） | 主图新增可勾选自定义指标「K线最高价」：把每根 bar 的最高价连成玫红（`#ff4d6d`）2px 折线，与主图共用价格轴，图例/十字光标自动带数值；与青色最低价线、橙色收盘价线、各色 MA 区分 | 本次 | KlineChart.vue 仿 `LOWLINE` 用 `registerIndicator` 注册 `HIGHLINE`（`figures:[{key:'high',type:'line'}]`、`calc` 取 `d.high`、`series:'price'`）；App.vue `MAIN_IND_LIST`/`MAIN_IND_LABEL` 加入并复用既有勾选持久化 | 浏览器实测：菜单含「K线最高价」、勾选后 `ls.main` 含 `HIGHLINE`、`getIndicators()` 命中 id/name=`HIGHLINE`、刷新保持；像素采样玫红图例 608px / 主图折线 1987px；回归 39/40（用例38 通过；用例34 仍是分时历史被截断的已知数据回退） |
 | 37 | 筹码峰不再遮挡 K 线 | 开启「筹码峰」时 K 线绘图区右侧自动留出筹码区宽度，蜡烛/影线不再被红绿筹码柱覆盖；关闭后绘图区恢复满宽。筹码峰仍与主图价格轴严格对齐、随十字光标联动 | 本次 | KlineChart.vue 把筹码宽度常量（CHIP_W=110 / RIGHT_PAD_CHIP=76）提到脚本顶部，`buildStyles(theme, chipOn)` 按开关设置 `yAxis.size`（开=`CHIP_W+RIGHT_PAD_CHIP+4`=190 / 关=`auto`）：klinecharts 绘图区右边界被推到 `w-190`，筹码区固定画在 `[w-186, w-76]` 完全落在绘图区之外；init / 主题切换 / showChip 三处统一重建样式；drawChip 坐标改用共享常量 | 浏览器实测：`getStyles().yAxis.size` 开=190 / 关=auto，截图 `docs/images/看盘-筹码峰不遮挡K线.png` 显示 K 线右端与筹码区有清晰空白、价格标签在最右侧；回归 41/41（新增用例31/31b 断言） |
 | 38 | MACD 同花顺样式还原 | 副图 MACD 按同花顺 APP 1:1 还原：顶栏 `MACD(12,26,9)` 灰 + `MACD`红/`DIFF`橙黄/`DEA`蓝多色数值（随十字光标）；红实心/绿实心柱、橙黄 DIFF + 蓝 DEA 双线；金叉（红圆角框白字+▼）/死叉（绿框+▲）标记画在交叉柱上；y 轴刻度正红负绿。MACD 计算口径与参数不变 | 本次 | theme.js 新增 `THS_MACD_COLORS`（照截图取色）；KlineChart.vue 用 `overrideIndicator` 覆盖内置 MACD 的 `styles`（bars/lines）+ `createTooltipDataSource`（多色顶栏），注册自绘指标 `MACD_CROSS_MARK`（dif/dea 上穿下穿判定、圆角框+三角）叠加在同 pane 共享 yAxis；新增 `.axis-canvas` 覆盖层按 value 正负重绘右侧刻度（擦除原生单色字）；init/切指标/主题切换三处重新 apply | 浏览器实测：柱 `#db3d40/#2eaa6a`、线 `#f58f24/#1a98fc`、marker 与多色顶栏均在、y 轴红绿着色；截图 `docs/images/看盘-MACD同花顺样式.png`；回归 42/42（新增用例39） |
+| 39 | K线柱宽可调 | 工具栏「弱化K线」右侧新增「柱宽 N」弹层：2~40px 滑块、±1px 步进、4/8/14/24/32 预设、「自适应」重算；蜡烛/量柱/副图柱同步变宽，刷新、切标的、切周期均保持；键盘 ↑/↓ 缩放与工具栏共用同一状态 | 本次 | App.vue 新增 `kl-app-bar-space` 持久化状态 + 弹层控件，KlineChart 新增 `barSpace` prop / `update:barSpace` 双向同步；`applyBarSpace` 保留小数并用 `lastEmittedBarSpace` 守卫避免回传重复 set 打断锚点缩放；自适应模式回退到「可见约 120 根」计算 | 浏览器实测：预设 24→`getBarSpace()=24`/ls=24、+1→25、刷新仍 25、↑缩放→31.25 且按钮/ls 同步；截图 `docs/images/看盘-K线柱宽调整.png`；回归 43/43（新增用例40） |
 
 配套改动：
 
 - 自选股清单维护：删除 中证A50 930050.CSI、储能 885921，后端 stocks 230 → 228（`同花顺自选股_20261122.txt`）。
-- 指标选择与弱化状态统一持久化到 localStorage `kl-app-indicator-choice`：`{main, sub, dim, ma, fq, maColors}`。
+- 指标选择与弱化状态统一持久化到 localStorage `kl-app-indicator-choice`：`{main, sub, dim, ma, fq, maColors}`；K 线柱宽单独存 `kl-app-bar-space`（0/缺省=自适应）。
 - 说明文档：`docs/K线看盘系统说明.md`（功能细节）、`docs/UI回归测试说明.md`（回归用例表）。
 
 ## 二、数据管道与自动化（主工作区 tools/，不进本仓库）
@@ -72,7 +73,7 @@
 | 4 | 盘中实时增量 | launchd 每 5 分钟拉分时 1m/5m；三层闸门（周末/时间窗 → 交易日联网 → 拉取）+ 仅分时 + 尾根覆盖；脚本 `tools/intraday_live.sh` + `tools/install_live_scheduler.sh` |
 | 5 | 尾根覆盖修正 | `tools/intraday_fetch.py --incr` 同时间戳覆盖最新一根，避免进行中 bar 污染当日 VWAP |
 | 6 | 数据整体备份 | `tools/backup_data.sh`：./data rsync 镜像到 `/Users/jackman/Gemini/A-Kline/data`，含文件数校验，已挂进两条自动化 |
-| 7 | UI 回归测试 | `tools/ui_test_kline.sh` + `tools/ui_test_kline.cjs`：42 用例（playwright + 系统 Chrome），截图落 `data/logs/ui_test/` |
+| 7 | UI 回归测试 | `tools/ui_test_kline.sh` + `tools/ui_test_kline.cjs`：43 用例（playwright + 系统 Chrome），截图落 `data/logs/ui_test/` |
 | 8 | 分时量额口径修复 + 索引自动失效 | 东财成交量按品种换算（股票 ×100 / 转债 ×10 / 指数 ×1）+ 量额比自校准；`tools/fix_intraday_units.py` 修历史（带日线量校验与回滚）；后端分时索引改为按 `data/intraday/` 目录指纹失效，采集完成刷新即可见 |
 | 9 | 盘中采集故障修复（八进制 + 依赖兜底）+ 采集成功写 `data/last_update.json` 供前端新鲜度展示 | 见功能清单 #27 | 本次 | `tools/intraday_live.sh`、`tools/intraday_fetch.py`、`kline-app/server/src/store.js`/`index.js` | launchd 用 /usr/bin/python3 跑通（urllib 兜底，无需 scrapling） |
 
