@@ -133,8 +133,6 @@ const props = defineProps({
   floatShares: { type: Number, default: 0 },
   /** ↑/↓ 键盘上下文：'chart' 时方向键缩放 K 线，'list' 时方向键交给自选股切换 */
   keyContext: { type: String, default: 'list' },
-  /** 副图背景色：{ vol: '#xxx', ind: '#xxx' }，空字符串 = 默认（不覆盖） */
-  paneColors: { type: Object, default: () => ({ vol: '', ind: '' }) },
   /** 分时虚框开关：日 K 上有本地分时的交易日画淡蓝虚线框 */
   showFenshiMark: { type: Boolean, default: true },
   /** 筹码峰开关：在主图右侧叠加持仓成本分布 */
@@ -887,25 +885,33 @@ function resizePanes() {
   } catch {
     /* 版本差异时忽略 */
   }
+  // 切换指标/重建 pane 后 DOM 可能换新，边框要重新补一次
+  applyPaneFrames();
 }
 
 /**
- * 副图背景色：成交量 / MACD 各自可配，空字符串 = 默认背景。
- * klinecharts 没有按 pane 配背景的 API，但 pane 容器 DIV 在透明 canvas 之下，
- * 直接设置容器背景色即可透出（坐标轴是独立 canvas 层，不受影响）。
+ * 副图边框：背景保持透明（与主 K 线图同一页面底色），只给成交量 / 指标 pane
+ * 加一圈明亮边框，区分副图区域。主图不加，避免与副图边框重复。
  */
-function applyPaneColors() {
+function applyPaneFrames() {
   if (!chart) return;
-  const set = (paneId, color) => {
+  const color = props.theme === 'light'
+    ? 'rgba(100, 116, 139, 0.55)'
+    : 'rgba(170, 186, 210, 0.55)';
+  const set = (paneId) => {
     try {
       const dom = chart.getDom(paneId);
-      if (dom) dom.style.backgroundColor = color || '';
+      if (!dom) return;
+      dom.style.backgroundColor = 'transparent';
+      dom.style.border = `1px solid ${color}`;
+      dom.style.borderRadius = '3px';
+      dom.style.boxSizing = 'border-box';
     } catch {
       /* 忽略 */
     }
   };
-  set(PANE_VOL, props.paneColors && props.paneColors.vol);
-  set(PANE_IND, props.paneColors && props.paneColors.ind);
+  set(PANE_VOL);
+  set(PANE_IND);
 }
 
 /** 分隔线拖动：读取两个副图当前高度并持久化，切指标/切标的/刷新后不丢失 */
@@ -958,6 +964,24 @@ function applyMacdStyle() {
       ],
       tooltip: { title: { showName: true, showParams: true } },
     },
+    // 内置 MACD 的柱样式是「上升画 stroke、下降画 fill」；当 borderSize=0 时
+    // 上升柱只剩极细描边甚至不可见，看起来红绿柱断续。这里重写 figures，
+    // 让每一根 MACD 柱都统一用 fill（实心），只按正负换色。
+    figures: [
+      { key: 'dif', title: 'DIF: ', type: 'line' },
+      { key: 'dea', title: 'DEA: ', type: 'line' },
+      {
+        key: 'macd',
+        title: 'MACD: ',
+        type: 'bar',
+        baseValue: 0,
+        styles: ({ data }) => {
+          const v = data && data.current && Number(data.current.macd);
+          const color = Number.isFinite(v) && v > 0 ? THS.barUp : THS.barDown;
+          return { style: 'fill', color, borderColor: color };
+        },
+      },
+    ],
     createTooltipDataSource: ({ indicator, crosshair }) => {
       const res = indicator.result || [];
       let idx = res.length - 1;
@@ -1285,14 +1309,12 @@ function drawMacdAxis() {
   const x0 = ax.left - pad;
   const aw = ax.width + pad * 2;
 
-  // 窗格背景色：优先用户配置，其次从 DOM 读取（含主题背景）
-  let bg = (props.paneColors && props.paneColors.ind) || '';
-  if (!bg) {
-    try {
-      const dom = chart.getDom(PANE_IND);
-      if (dom) bg = getComputedStyle(dom).backgroundColor || '';
-    } catch { /* 忽略 */ }
-  }
+  // 窗格背景色：统一跟随页面 --bg（副图已无自定义配色）
+  let bg = '';
+  try {
+    const dom = chart.getDom(PANE_IND);
+    if (dom) bg = getComputedStyle(dom).backgroundColor || '';
+  } catch { /* 忽略 */ }
   // 窗格背景默认透明，真实底色来自页面 --bg（暗黑 #0d1117 / 白亮 #f4f6fa）
   if (!bg || bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent') {
     const rootBg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
@@ -1351,6 +1373,7 @@ function load() {
   else fitVisible();
   applyMarks();
   applyLimitFlags();
+  applyPaneFrames();
   scheduleChip();
 }
 
@@ -1434,7 +1457,7 @@ onMounted(() => {
   });
 
   buildPanes();
-  applyPaneColors();
+  applyPaneFrames();
   chart.subscribeAction('onCrosshairChange', onCrosshair);
   chart.subscribeAction('onPaneDrag', onPaneDrag);
   el.value.addEventListener('dblclick', onDomDblclick);
@@ -1525,11 +1548,6 @@ watch(
   () => props.maColors,
   () => nextTick(rebuildMa),
 );
-watch(
-  () => props.paneColors,
-  () => nextTick(applyPaneColors),
-  { deep: true },
-);
 /** 筹码峰开关：重设整套样式（右侧价格轴宽度随开关变化）后再重绘筹码 */
 watch(
   () => props.showChip,
@@ -1548,6 +1566,7 @@ watch(
   () => nextTick(() => {
     if (!chart) return;
     chart.setStyles(buildStyles(props.theme, props.showChip));
+    applyPaneFrames();
     applyDim();
     applyMarks();
     applyLimitFlags();
@@ -1634,13 +1653,28 @@ defineExpose({
   } : null),
   /** 只读：当前选中/悬停柱索引（供回归断言 ←/→ 与右键切换） */
   getFocusBar: () => hoverIdx.value,
-  /** 只读：副图背景色（供回归断言） */
+  /** 只读：副图背景色（供回归断言统一透明/跟随页面底色） */
   getPaneBg: () => {
     const bg = (id) => {
       const dom = chart && chart.getDom(id);
       return dom ? dom.style.backgroundColor || '' : null;
     };
     return { vol: bg(PANE_VOL), ind: bg(PANE_IND) };
+  },
+  /** 只读：副图边框（背光/白亮两套亮色），供回归断言 */
+  getPaneFrame: () => {
+    const read = (id) => {
+      const dom = chart && chart.getDom(id);
+      if (!dom) return null;
+      const cs = getComputedStyle(dom);
+      return {
+        bg: cs.backgroundColor,
+        borderWidth: cs.borderTopWidth,
+        borderStyle: cs.borderTopStyle,
+        borderColor: cs.borderTopColor,
+      };
+    };
+    return { vol: read(PANE_VOL), ind: read(PANE_IND) };
   },
   /** 只读：当前副图高度状态（供回归断言默认高度 / 拖动持久化） */
   getPaneHeights: () => {

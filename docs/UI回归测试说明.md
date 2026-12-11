@@ -46,7 +46,7 @@ bash tools/ui_test_kline.sh
 | 21 | 副图高度默认+拖动持久化 | 清空 `kl-app-pane-heights` 刷新后默认 VOL=120/IND=140；鼠标拖动主图/VOL 分隔条 → VOL 高度实时改变、写入 localStorage；刷新、切副图指标 MACD→KDJ 后高度保持（模块级 `persistedPaneH` + 原生 `onPaneDrag`） |
 | 22 | 拖动后渲染正常 | canvas 数 ≥12、主图高度自适应仍 >300px（K线与指标未因拖动错乱） |
 | 23 | 方向键切柱+右键+锚点缩放 | `getFocusBar` 读选中柱：← -1 / → +1 逐根精确、面板时间随柱变化；右键 → 选中柱右移一根；↑ 缩放后柱宽增大且面板 x 位置不变（锚点保持）、bar 不变 |
-| 24 | 副图背景色配置 | 「副图配色」弹层 2 色块；设置 vol=#16324a/ind=#2e1a3e → `getPaneBg` 读回 rgb 生效、localStorage 落盘；「恢复默认」后回空字符串 |
+| 24 | 副图统一背景+明亮边框 | 工具栏不再有「副图配色」按钮；`getPaneBg()` 成交量/MACD 均 `transparent`；`getPaneFrame()` 两窗格均 `1px solid` 且边框色非透明（暗黑 `rgba(170,186,210,0.55)`）；切到 KDJ 后边框仍为 1px（验证 pane 重建后补框） |
 | 25 | 自选股取消置顶 | 未置顶时菜单无「取消置顶」；依次置顶 3 只 → 头部顺序 C,B,A 且都带「顶」徽标；对中间的 B 取消置顶 → B 落到第 3 位（剩余两支置顶之后第一位）、徽标消失、`ls.top` 剩 2 项且不含 B；用例结束恢复原排序并刷新 |
 | 26 | 刷新默认选中置顶第一只 | 记录当前主图代码 → 对另一只右键置顶 → 刷新 → `.topbar .cd` 与侧栏首行 `data-id` 都等于被置顶的那只；用例结束恢复原排序并刷新（与侧栏共用 `watchlistOrder.sortByOrder`） |
 | 27 | 左侧自选股折叠 | 初始 272px、行数 228 → 点标题 `‹`：宽度 30px、`.side-body .row` 归零、竖栏文字「自选股」、`list.collapsed=1`、主图变宽 → 刷新仍折叠 → 点竖栏：回 272px 且行数还原、`list.collapsed=0` |
@@ -62,7 +62,7 @@ bash tools/ui_test_kline.sh
 | 36 | 自选股 ETF 分类 | 芯片含「ETF」；先清空残留搜索关键词；点 ETF → 92 行且每行标签全为 `ETF`；点回「全部」→ 总数 228；截图 `36-etf-kind.png` |
 | 37 | K线最低价指标（LOWLINE） | 先把 `kl-app-indicator-choice.main` 中的 `LOWLINE` 剔除并刷新，确保从「未勾选」起；主图指标菜单含「K线最低价」且初始未勾选 → 勾选后 `ls.main` 含 `LOWLINE`、`getIndicators({paneId:'candle_pane'})` 命中 id/name=`LOWLINE`（shortName 最低价）→ 刷新后勾选与画布指标均保持 → 还原配置；截图 `37-lowline.png` |
 | 38 | K线最高价指标（HIGHLINE） | 先把 `kl-app-indicator-choice.main` 中的 `HIGHLINE` 剔除并刷新，确保从「未勾选」起；主图指标菜单含「K线最高价」且初始未勾选 → 勾选后 `ls.main` 含 `HIGHLINE`、`getIndicators({paneId:'candle_pane'})` 命中 id/name=`HIGHLINE`（shortName 最高价）→ 刷新后勾选与画布指标均保持 → 还原配置；截图 `38-highline.png` |
-| 39 | MACD 同花顺样式 | 显式把副图切回 MACD、选立讯精密；探针读内置 MACD 的 `styles`：`bars[0].upColor=#db3d40/downColor=#2eaa6a`、`lines[0]=#f58f24(lines[1]=#1a98fc)`；`getIndicators({paneId:'pane_ind'})` 含 `MACD_CROSS_MARK` 自绘标记、`createTooltipDataSource` 为函数（多色顶栏）、`.axis-canvas` 可见且像素非空（y 轴红绿刻度）；截图 `39-macd-ths-style.png` |
+| 39 | MACD 同花顺样式 + 连续柱 | 显式把副图切回 MACD、选立讯精密；探针读 `styles`：`bars[0].upColor=#db3d40/downColor=#2eaa6a`、`lines[0]=#f58f24(lines[1]=#1a98fc)`；读 `figures.macd.styles` 对上升/下降/平盘三类数据均返回 `style='fill'`（修复内置「上升画 stroke」导致的断口）；`getIndicators({paneId:'pane_ind'})` 含 `MACD_CROSS_MARK`、`createTooltipDataSource` 为函数、`.axis-canvas` 可见且像素非空；截图 `39-macd-ths-style.png` |
 | 40 | K线柱宽可调 | 清空 `kl-app-bar-space` 刷新 → 工具栏有「柱宽」按钮、弹层含 2~40 滑块 / ± 步进 / `4,8,14,24,32` 预设 / 自适应；点预设 24 → `getBarSpace()=24` 且 `ls=24`，点 `+` → 25；刷新后仍 25；点图表按 ↑ → 柱宽增大且工具栏/LS 同步为同一小数（31.25）；截图 `40-bar-space.png` |
 | 41 | 自选股分组 | 清空分组 key 刷新 → 分组栏有 `＋`、管理弹层空态「还没有分组」；建「半导体/测试组」→ 重名「半导体」被 `ElMessage` 拦截且 LS 仍 1 组；搜 588170 右键加入半导体 → 刷新后芯片与成员保持；筛选半导体 1 行/计数 1/228、空测试组提示「暂无标的+管理分组」；批量模式勾 2 行→分组操作加入半导体（成员 3）；588170 从半导体移动测试组（半导体剩 2 只且不含 588170）；重命名测试组→改名组；下移排序后 LS 顺序 `改名组,半导体`；删除半导体后回全部 228 行且 active key 清除；截图 `41-groups.png` / `41-group-empty.png` |
 | 42 | 分时虚框开关 | 选立讯精密日K → `getFenshiMark()` 开：`show=true/dates=196/drawn>0`；点「分时虚框」关：`show=false/drawn=0` 且 `kl-app-indicator-choice.fenshi=false`；再开：`drawn>0`/`fenshi=true`；截图 `42-fenshi-off.png` |

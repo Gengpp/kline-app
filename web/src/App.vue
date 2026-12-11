@@ -160,43 +160,6 @@
               </div>
             </div>
           </el-popover>
-          <el-popover placement="bottom-start" :width="252" trigger="click" popper-class="pane-colors-pop">
-            <template #reference>
-              <button class="pbtn" title="分别设置成交量与副图指标的背景颜色">
-                <span class="ma-dots">
-                  <i :style="{ background: paneColors.vol || 'var(--border-strong)' }" />
-                  <i :style="{ background: paneColors.ind || 'var(--border-strong)' }" />
-                </span>
-                副图配色
-              </button>
-            </template>
-            <div class="ma-colors-body">
-              <div class="ma-colors-title">副图背景（点色块修改，留空为默认）</div>
-              <div class="ma-color-row">
-                <span class="ma-name">成交量</span>
-                <input
-                  type="color"
-                  class="ma-color"
-                  :value="paneColors.vol || 'var(--panel-3)'"
-                  @input="setPaneColor('vol', $event.target.value)"
-                />
-                <span class="ma-hex num">{{ paneColors.vol || '默认' }}</span>
-              </div>
-              <div class="ma-color-row">
-                <span class="ma-name">MACD区</span>
-                <input
-                  type="color"
-                  class="ma-color"
-                  :value="paneColors.ind || 'var(--panel-3)'"
-                  @input="setPaneColor('ind', $event.target.value)"
-                />
-                <span class="ma-hex num">{{ paneColors.ind || '默认' }}</span>
-              </div>
-              <div class="ind-ops" style="margin-top: 6px">
-                <button class="lnk" @click="resetPaneColors">恢复默认</button>
-              </div>
-            </div>
-          </el-popover>
           <el-popover placement="bottom-start" :width="190" trigger="click">
             <template #reference>
               <button class="pbtn" :class="{ on: mainInds.length > 0 }">
@@ -258,7 +221,6 @@
         :ma-params="maParams"
         :ma-colors="maColors"
         :float-shares="floatShares"
-        :pane-colors="paneColors"
         :key-context="keyContext"
         :show-chip="showChip"
         :theme="theme"
@@ -469,32 +431,6 @@ const fq = ref(saved.fq || '1');
 const fqAvailable = computed(
   () => active.value && (active.value.kind === 'ashare' || active.value.kind === 'etf') && ['day', 'week', 'month'].includes(period.value),
 );
-
-/** 副图背景色：成交量 / MACD 各自可配；'' = 默认背景。独立 key 存储，便于整体恢复默认 */
-const PANE_COLOR_KEY = 'kl-app-pane-colors';
-const PANE_COLOR_DEFAULT = { vol: '', ind: '' };
-function loadPaneColors() {
-  try {
-    const v = JSON.parse(localStorage.getItem(PANE_COLOR_KEY));
-    const hexOk = (s) => typeof s === 'string' && /^#[0-9a-fA-F]{6}$/.test(s);
-    if (v && typeof v === 'object') {
-      return { vol: hexOk(v.vol) ? v.vol : '', ind: hexOk(v.ind) ? v.ind : '' };
-    }
-  } catch {
-    /* 忽略 */
-  }
-  return { ...PANE_COLOR_DEFAULT };
-}
-const paneColors = ref(loadPaneColors());
-function setPaneColor(which, color) {
-  paneColors.value = { ...paneColors.value, [which]: color };
-}
-function resetPaneColors() {
-  paneColors.value = { ...PANE_COLOR_DEFAULT };
-}
-watch(paneColors, () => {
-  try { localStorage.setItem(PANE_COLOR_KEY, JSON.stringify(paneColors.value)); } catch { /* 忽略 */ }
-}, { deep: true });
 
 /** 解析 MA 参数输入：中英文逗号/空格分隔的正整数（1~500），非法输入回退原值 */
 function applyMaParams() {

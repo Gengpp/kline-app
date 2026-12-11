@@ -85,7 +85,7 @@ K 线图与分时图用了两套引擎：K 线用 klinecharts（专为金融图�
 
 窗格高度：主图占剩余空间自适应，成交量副图默认 120px、指标副图默认 140px（比旧版 86/96 明显加高，不再过矮）。两副图之间的分隔条加粗到 4px，**鼠标按住分隔条上下拖动即可实时改变副图高度**（klinecharts v10 原生 `dragEnabled`，`onPaneDrag` 回调读取当前高度），minHeight 70px 保护主图不被挤没。拖动后的高度写入 `localStorage["kl-app-pane-heights"]`（`{vol, ind}`），刷新页面、切换个股、切换副图指标后均保持；首次打开或清除该 key 时回到默认 120/140。
 
-副图背景色：工具栏「**副图配色**」按钮可分别设置成交量区与 MACD 区的背景颜色（色块+色值），存 `localStorage["kl-app-pane-colors"]`，刷新保持；弹层内「恢复默认」一键清空。实现上是给 pane 容器 DIV 设背景色（canvas 透明，坐标轴独立 canvas 层不受影响）。
+**副图统一背景 + 明亮边框（2026-12-11）**：原「副图配色」功能已移除（含按钮、`kl-app-pane-colors` 持久化与 App 状态）。成交量/MACD 副图背景统一设为透明，跟随主 K 线页面底色，不再允许单独染色；两个副图 pane 各加一圈 1px 明亮实线边框（暗黑 `rgba(170,186,210,0.55)`、白亮 `rgba(100,116,139,0.55)`）。实现为 `applyPaneFrames()` 设置 pane 容器 `border`/`transparent` 背景，并在初始化、`resizePanes`、`load`、主题切换后重新套用；因为切换副图指标会重建 pane DOM，边框必须随重建补一次，否则会只剩成交量有框、指标区无框。截图见 `images/看盘-副图统一背景与边框.png`。
 
 **主图顶部信息条底色面板（2026-12-04）**：K 线区左上角的「代码/周期 + 时间/开高低收/成交量 + MA 图例」三行信息条，加了一个独立底色面板与下方 K 线区区分——暗黑偏蓝 `rgba(28,37,59,0.92)`、白亮灰蓝 `rgba(226,232,240,0.95)`，随主题切换。实现说明：klinecharts v10 在 `showType:'standard'` 下不绘制背景框（`tooltip.rect` 样式只在 `'rect'` 模式生效，而 rect 模式会变成跟随十字光标的右侧竖排浮框，布局变化过大，弃用），因此用 `.chart::before` 伪元素画面板——位于 canvas 层之下、容器底色之上，纯 CSS 自适应（右侧让开 76px 价格轴、高 64px 盖住三行文字），颜色走 `--tip-panel-bg / --tip-panel-border` 双主题 CSS 变量。
 
@@ -192,7 +192,7 @@ klinecharts 的 `priceMark.high` / `priceMark.low` 原先使用灰色 `#787b86`�
 | DOM / Element Plus | `theme.js` 的 `applyThemeToDocument()` 在 `<html>` 挂 `dark` class（Element Plus 暗色变量依赖它）并写 `data-theme`；`main.js` 挂载前先应用，避免首屏闪色 |
 | CSS | `style.css` 两套变量（`:root` 白亮、`:root.dark` 暗黑），组件内硬编码暗色统一改为 `var(--panel-3)` / `var(--text)` / `var(--border-strong)` 等语义变量 |
 | klinecharts / ECharts | canvas 不读 CSS 变量 → `CHART_THEMES` 提供独立的双主题调色板；`KlineChart` / `MultiDayIntraday` / `IntradayDialog` 接收 `theme` prop 并 watch 后重绘 |
-| 一致性 | 涨红跌绿在两套主题下都保持；副图背景色若用户手动指定则优先级高于主题默认（可一键恢复默认） |
+| 一致性 | 涨红跌绿在两套主题下都保持；副图背景统一透明跟随页面底色，仅边框颜色按主题取亮色 |
 
 ### 筹码峰（持仓成本分布）
 
@@ -296,12 +296,14 @@ localStorage 无存储时默认勾选 MA；存过之后严格尊重用户选择�
 | 元素 | 还原效果 | 实现方式 |
 |---|---|---|
 | 顶栏 | `MACD(12,26,9)` 灰 + `MACD`红 / `DIFF`橙黄 / `DEA`蓝，数值随十字光标更新 | `overrideIndicator` 注入 `createTooltipDataSource` 返回多色 `legends`；`styles.tooltip.title.showName/showParams=true` |
-| 柱 | 正值实心红 `#db3d40`、负值实心绿 `#2eaa6a` | override `styles.bars`（`borderSize:0`） |
+| 柱 | 正值实心红 `#db3d40`、负值实心绿 `#2eaa6a`，**每根都是实心、连续无断口** | override `styles.bars` + 重写 `figures.macd.styles` 恒返回 `style:'fill'` |
 | 双线 | DIFF 橙黄 `#f58f24`、DEA 蓝 `#1a98fc` | override `styles.lines` |
 | 金叉/死叉 | 金叉红圆角框白字+▼（画在交叉点上方）、死叉绿框+▲（下方） | 自绘指标 `MACD_CROSS_MARK`：从同 pane MACD 的 `result` 判 dif 上穿/下穿 dea，`series:'normal'` 共享副图 y 轴定位 |
 | y 轴刻度 | 正值红、负值绿、零附近中性色 | `.axis-canvas` 覆盖层：marker 的 `draw` 回调缓存 `yAxis.getTicks()`，覆盖层用窗格背景色擦掉原生单色字再按正负重画 |
 
 配色集中在 `theme.js` 的 `THS_MACD_COLORS`（照截图取色，暗黑/白亮通用）。这套样式只在 `subInd==='MACD'` 时生效，切到 KDJ/RSI 等其它副图指标会自动清除标记与覆盖层；`init` / 切指标 / 主题切换三处都会重新 apply，避免 `setStyles` 深合并冲掉 override。截图见 `images/看盘-MACD同花顺样式.png`。
+
+**红绿柱不连续的原因与修复（2026-12-11）**：klinecharts 内置 MACD 的 `figures.macd.styles` 会按 `prevMacd < currentMacd` 把上升柱画成 `stroke`（描边），下降柱才画 `fill`（实心）；项目把 `borderSize` 设为 0 后，上升柱几乎只剩一圈不可见描边，于是红柱/绿柱出现视觉断口。修复方式是在 `overrideIndicator` 中重写 `figures`：`dif/dea` 保持 line，`macd` 的自定义 `styles({data})` 永远返回 `{style:'fill', color: 正红/负绿, borderColor: 同色}`，从而所有柱子统一实心；MACD 数值计算与参数完全不变。
 
 两个实现细节：
 
