@@ -570,6 +570,76 @@ function pricePrecisionOf(bars) {
 }
 
 // ---------------- 样式 ----------------
+/** 周期 → 中文标签（一行式 tooltip 的「标的·周期」段用） */
+function periodLabel(p) {
+  if (!p) return '1天';
+  const s = String(p);
+  if (s.startsWith('m')) {
+    const span = +s.slice(1) || 5;
+    return span >= 60 ? `${span / 60}小时` : `${span}分钟`;
+  }
+  return { day: '1天', week: '1周', month: '1月' }[s] || '1天';
+}
+
+/** 主图指标 figure 的颜色：MA 走用户配置，自定义线走固定色，其余取 indicator.styles.lines */
+function figureColor(ind, fi, p) {
+  if (ind.name === 'MA') return props.maColors[fi] || MA_FALLBACK[fi % MA_FALLBACK.length];
+  if (ind.name === 'CLINE') return '#ff9f43';
+  if (ind.name === 'LOWLINE') return '#00bcd4';
+  if (ind.name === 'HIGHLINE') return '#ff4d6d';
+  const lines = ind.styles && ind.styles.lines;
+  return (lines && lines[fi] && lines[fi].color) || p.tooltipText;
+}
+
+/**
+ * 一行式 K 线 tooltip 图例：把「标的·周期 + 时间开高低收成交量 + 主图指标当前值」拼进一个 legends 数组。
+ * klinecharts standard tooltip 会把同一数组的图例横向排列，宽度够时只占一行
+ * （原版标题 / OHLCV / 指标分三行绘制，遮挡 K 线；用户要求文案合并到同一行以降低高度）。
+ * 占位符 {time}{open}... 由库按 symbol 精度 / 涨跌色格式化。
+ */
+function buildOneLineLegends(nd, p) {
+  const cur = (nd && nd.current) || {};
+  const legends = [];
+  const muted = p.tooltipText;
+  // 1) 标的·周期（原独立标题行，合并进本行首段）
+  const code = props.stockCode || (props.data && props.data.code) || '';
+  legends.push({
+    title: { text: `${code} · ${periodLabel(props.data && props.data.period)}`, color: muted },
+    value: { text: '', color: muted },
+  });
+  // 2) OHLCV：占位符交由库按精度 / 千分位 / 涨跌色格式化
+  [
+    ['时间:', '{time}'], ['开:', '{open}'], ['高:', '{high}'],
+    ['低:', '{low}'], ['收:', '{close}'], ['成交量:', '{volume}'],
+  ].forEach(([t, v]) => legends.push({ title: t, value: v }));
+  // 3) 主图指标当前值：从 result 按光标索引取，合并进同一行
+  const bars = props.data && props.data.bars;
+  const prec = bars && bars.length ? pricePrecisionOf(bars) : 2;
+  const idx = cur.timestamp ? idxOfTimestamp(cur.timestamp) : -1;
+  let inds = [];
+  try {
+    inds = chart ? chart.getIndicators({ paneId: PANE_MAIN }) || [] : [];
+  } catch {
+    inds = [];
+  }
+  inds.forEach((ind) => {
+    if (!ind.visible || !Array.isArray(ind.figures)) return;
+    const row = idx >= 0 && ind.result ? ind.result[idx] : null;
+    if (!row) return;
+    ind.figures.forEach((fig, fi) => {
+      if (typeof fig.title !== 'string') return;
+      const val = row[fig.key];
+      if (!Number.isFinite(val)) return;
+      const color = figureColor(ind, fi, p);
+      legends.push({
+        title: { text: fig.title, color },
+        value: { text: Number(val).toFixed(prec), color },
+      });
+    });
+  });
+  return legends;
+}
+
 /**
  * klinecharts 的完整样式由主题调色板生成。
  * 最高点 / 最低点 label：高饱和红 / 绿 + 加粗，解决原来 MUTED 灰色看不清的问题。
@@ -614,6 +684,10 @@ function buildStyles(theme, chipOn) {
       tooltip: {
         showRule: 'always',
         showType: 'standard',
+        // 关掉独立标题行（标的·周期已并入 legend 首段），三行文案压成一行
+        title: { show: false },
+        // 自定义一行式图例：标的·周期 + OHLCV + 主图指标值全在一个横向数组里
+        legend: { template: (data) => buildOneLineLegends(data, p) },
         text: { size: 11, color: p.tooltipText, family: 'inherit', weight: 'normal' },
         rect: { position: 'fixed', paddingLeft: 6, paddingRight: 6, paddingTop: 4, paddingBottom: 4 },
       },
@@ -841,6 +915,8 @@ function mainCreate(name) {
     name,
     id: name,
     paneId: PANE_MAIN,
+    // 主图指标值已并入蜡烛 tooltip 的一行式图例，这里返回空避免再单独占一行
+    createTooltipDataSource: () => ({ name: '', calcParamsText: '', features: [], legends: [] }),
     ...maStyles,
   };
 }
@@ -1999,15 +2075,16 @@ defineExpose({
 }
 
 /* 主图顶部信息条底色面板：位于 canvas 之下（::before 先于定位子元素绘制），
-   让「代码/周期 + 开高低收 + MA图例」与下方K线区用颜色区分开。
-   右侧留出价格轴宽度（RIGHT_PAD=76），高度盖住三行文字。 */
+   让「代码/周期 + 时间开高低收成交量 + MA图例/指标」与下方 K 线区用颜色区分开。
+   右侧留出价格轴宽度（RIGHT_PAD=76）；信息条已合并为一行（见 buildOneLineLegends），
+   高度只需盖住一行文字（约 22px），不再是原来的三行 64px。 */
 .chart::before {
   content: '';
   position: absolute;
   top: 0;
   left: 0;
   right: 76px;
-  height: 64px;
+  height: 22px;
   background: var(--tip-panel-bg);
   border-bottom: 1px solid var(--tip-panel-border);
   border-radius: 0 0 6px 0;

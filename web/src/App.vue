@@ -73,18 +73,6 @@
           >
             {{ continuousMode ? '返回K线' : '连续分时' }}
           </button>
-          <el-select
-            v-if="fqAvailable"
-            v-model="fq"
-            size="small"
-            style="width: 92px"
-            :teleported="false"
-            title="K线复权方式（仅A股日/周/月线；除权/后复权数据来自东方财富在线缓存）"
-          >
-            <el-option label="前复权" value="1" />
-            <el-option label="除权" value="0" />
-            <el-option label="后复权" value="2" />
-          </el-select>
           <button
             class="pbtn"
             :class="{ on: dimKline }"
@@ -94,129 +82,13 @@
             弱化K线
           </button>
           <button
-            class="pbtn"
-            :class="{ on: showFenshiMark }"
-            title="日K上有本地分时的交易日显示淡蓝虚线框；关闭后不再绘制"
-            @click="showFenshiMark = !showFenshiMark"
+            class="pbtn cfg-btn"
+            title="配置：复权 / 柱宽 / 主图指标 / 副图 / 均线颜色 / 分时虚框 / 筹码峰"
+            @click="configOpen = true"
           >
-            分时虚框
+            <el-icon class="cfg-ic"><Setting /></el-icon>
+            <span>配置</span>
           </button>
-          <el-popover placement="bottom-start" :width="238" trigger="click" popper-class="bar-space-pop">
-            <template #reference>
-              <button class="pbtn" :class="{ on: barSpace > 0 }" title="调整 K 线蜡烛柱宽（2~40px），与键盘缩放共用同一状态并持久化">
-                <span class="bar-space-icon">↔</span>柱宽 {{ barSpaceText }}
-              </button>
-            </template>
-            <div class="bar-space-body">
-              <div class="bar-space-title">K线柱宽 <span class="num">{{ barSpaceText }} px</span></div>
-              <div class="bar-space-row">
-                <button class="bar-step" title="变窄 1px" @click="setBarSpace(shownBarSpace - 1)">−</button>
-                <input
-                  class="bar-space-range"
-                  type="range"
-                  min="2"
-                  max="40"
-                  step="1"
-                  :value="shownBarSpace"
-                  title="拖动调整柱宽"
-                  @input="setBarSpace($event.target.value)"
-                />
-                <button class="bar-step" title="变宽 1px" @click="setBarSpace(shownBarSpace + 1)">+</button>
-              </div>
-              <div class="bar-space-presets">
-                <button
-                  v-for="p in [4, 8, 14, 24, 32]"
-                  :key="p"
-                  class="bar-preset"
-                  :class="{ on: barSpace === p }"
-                  @click="setBarSpace(p)"
-                >{{ p }}</button>
-                <button class="bar-auto" @click="setBarSpace(0)">自适应</button>
-              </div>
-              <div class="bar-space-tip">点图表后按 ↑/↓ 也可缩放；设置刷新保持</div>
-            </div>
-          </el-popover>
-          <button
-            class="pbtn"
-            :class="{ on: showChip }"
-            title="筹码峰：主图右侧叠加持仓成本分布，红=获利/绿=套牢，跟随十字光标显示历史某日"
-            @click="showChip = !showChip"
-          >
-            筹码峰
-          </button>
-          <el-popover placement="bottom-start" :width="252" trigger="click" popper-class="ma-colors-pop">
-            <template #reference>
-              <button class="pbtn" title="分别设置每条均线颜色（随 MA 参数条数联动）">
-                <span class="ma-dots"><i v-for="(c, i) in maColors" :key="i" :style="{ background: c }" /></span>
-                均线颜色
-              </button>
-            </template>
-            <div class="ma-colors-body">
-              <div class="ma-colors-title">均线颜色（点色块修改，与 MA 参数一一对应）</div>
-              <div v-for="(c, i) in maColors" :key="i" class="ma-color-row">
-                <span class="ma-name num">MA{{ maParams[i] }}</span>
-                <input type="color" class="ma-color" :value="c" @input="setMaColor(i, $event.target.value)" />
-                <span class="ma-hex num">{{ c }}</span>
-              </div>
-            </div>
-          </el-popover>
-          <el-popover placement="bottom-start" :width="190" trigger="click">
-            <template #reference>
-              <button class="pbtn" :class="{ on: mainInds.length > 0 }">
-                主图指标({{ mainInds.length }})
-              </button>
-            </template>
-            <div class="ind-menu">
-              <div class="ind-ops">
-                <button class="lnk" @click="selectAllMain">全选</button>
-                <button class="lnk" @click="clearMain">全部取消</button>
-                <span class="ops-tip">清空即裸K线</span>
-              </div>
-              <label v-for="m in MAIN_IND_LIST" :key="m" class="ind-opt">
-                <input
-                  type="checkbox"
-                  :checked="mainInds.includes(m)"
-                  @change="toggleMain(m)"
-                />
-                <span>{{ MAIN_IND_LABEL[m] || m }}{{ m === 'MA' ? '（默认勾选）' : '' }}</span>
-              </label>
-              <div class="ma-param" title="逗号分隔的均线周期，如 5,10,20,60 或 5,20,55,233">
-                <span class="ma-lbl">MA参数</span>
-                <input
-                  v-model="maInput"
-                  class="ma-in"
-                  spellcheck="false"
-                  @change="applyMaParams"
-                  @keyup.enter="applyMaParams"
-                />
-              </div>
-            </div>
-          </el-popover>
-          <span class="lbl">副图</span>
-          <el-select
-            v-model="subInd"
-            class="sel-sub"
-            size="small"
-            style="width: 92px"
-            :teleported="false"
-            filterable
-          >
-            <el-option v-for="s in SUB_IND_LIST" :key="s" :label="s" :value="s" />
-          </el-select>
-          <span class="lbl">副图2</span>
-          <el-select
-            v-model="subInd2"
-            class="sel-sub2"
-            size="small"
-            style="width: 92px"
-            :teleported="false"
-            filterable
-            placeholder="无"
-            title="第三个副图窗格；选「无」即关闭，点副图区域可按顺序快速切换"
-          >
-            <el-option label="无" value="" />
-            <el-option v-for="s in SUB_IND_LIST" :key="s" :label="s" :value="s" />
-          </el-select>
         </div>
       </div>
 
@@ -299,6 +171,170 @@
       :avail-dates="availDates"
       :theme="theme"
     />
+
+    <!-- 配置弹窗：复权 / 显示开关 / 柱宽 / 主图指标 / 副图 / 均线颜色都收进这里 -->
+    <el-dialog
+      v-model="configOpen"
+      title="看盘配置"
+      width="660px"
+      append-to-body
+      class="config-dialog"
+    >
+      <div class="cfg-grid">
+        <section class="cfg-sec">
+          <div class="cfg-h">数据</div>
+          <div class="cfg-row">
+            <span class="cfg-l">复权方式</span>
+            <el-select
+              v-if="fqAvailable"
+              v-model="fq"
+              class="sel-fq"
+              size="small"
+              style="width: 116px"
+              :teleported="false"
+              title="K线复权方式（仅A股日/周/月线；除权/后复权数据来自东方财富在线缓存）"
+            >
+              <el-option label="前复权" value="1" />
+              <el-option label="除权" value="0" />
+              <el-option label="后复权" value="2" />
+            </el-select>
+            <span v-else class="cfg-tip">当前周期/标的无需复权</span>
+          </div>
+          <div class="cfg-tip cfg-tip-block">复权仅对 A 股日/周/月线生效</div>
+        </section>
+
+        <section class="cfg-sec">
+          <div class="cfg-h">显示</div>
+          <div class="cfg-row">
+            <span class="cfg-l">分时虚框</span>
+            <el-switch v-model="showFenshiMark" class="sw-fenshi" />
+          </div>
+          <div class="cfg-tip cfg-tip-block">日K上标出有本地分时的交易日</div>
+          <div class="cfg-row">
+            <span class="cfg-l">筹码峰</span>
+            <el-switch v-model="showChip" class="sw-chip" />
+          </div>
+          <div class="cfg-tip cfg-tip-block">主图右侧叠加持仓成本分布</div>
+        </section>
+
+        <section class="cfg-sec">
+          <div class="cfg-h">副图</div>
+          <div class="cfg-row">
+            <span class="cfg-l">副图1</span>
+            <el-select
+              v-model="subInd"
+              class="sel-sub"
+              size="small"
+              style="width: 116px"
+              :teleported="false"
+              filterable
+            >
+              <el-option v-for="s in SUB_IND_LIST" :key="s" :label="s" :value="s" />
+            </el-select>
+          </div>
+          <div class="cfg-row">
+            <span class="cfg-l">副图2</span>
+            <el-select
+              v-model="subInd2"
+              class="sel-sub2"
+              size="small"
+              style="width: 116px"
+              :teleported="false"
+              filterable
+              placeholder="无"
+              title="第三个副图窗格；选「无」即关闭，点副图区域可按顺序快速切换"
+            >
+              <el-option label="无" value="" />
+              <el-option v-for="s in SUB_IND_LIST" :key="s" :label="s" :value="s" />
+            </el-select>
+          </div>
+          <div class="cfg-tip cfg-tip-block">点副图可快速切换</div>
+        </section>
+
+        <section class="cfg-sec wide">
+          <div class="cfg-h">K线柱宽 <span class="num">{{ barSpaceText }} px</span></div>
+          <div class="bar-space-body">
+            <div class="bar-space-row">
+              <button class="bar-step" title="变窄 1px" @click="setBarSpace(shownBarSpace - 1)">−</button>
+              <input
+                class="bar-space-range"
+                type="range"
+                min="2"
+                max="40"
+                step="1"
+                :value="shownBarSpace"
+                title="拖动调整柱宽"
+                @input="setBarSpace($event.target.value)"
+              />
+              <button class="bar-step" title="变宽 1px" @click="setBarSpace(shownBarSpace + 1)">+</button>
+            </div>
+            <div class="bar-space-presets">
+              <button
+                v-for="p in [4, 8, 14, 24, 32]"
+                :key="p"
+                class="bar-preset"
+                :class="{ on: barSpace === p }"
+                @click="setBarSpace(p)"
+              >{{ p }}</button>
+              <button class="bar-auto" @click="setBarSpace(0)">自适应</button>
+            </div>
+            <div class="bar-space-tip">点图表后按 ↑/↓ 也可缩放；设置刷新保持</div>
+          </div>
+        </section>
+
+        <section class="cfg-sec span2">
+          <div class="cfg-h">主图指标（{{ mainInds.length }}）</div>
+          <div class="ind-menu">
+            <div class="ind-ops">
+              <button class="lnk" @click="selectAllMain">全选</button>
+              <button class="lnk" @click="clearMain">全部取消</button>
+              <span class="ops-tip">清空即裸K线</span>
+            </div>
+            <div class="cfg-checks">
+              <label v-for="m in MAIN_IND_LIST" :key="m" class="ind-opt">
+                <input
+                  type="checkbox"
+                  :checked="mainInds.includes(m)"
+                  @change="toggleMain(m)"
+                />
+                <span>{{ MAIN_IND_LABEL[m] || m }}{{ m === 'MA' ? '（默认勾选）' : '' }}</span>
+              </label>
+            </div>
+            <div class="ma-param" title="逗号分隔的均线周期，如 5,10,20,60 或 5,20,55,233">
+              <span class="ma-lbl">MA参数</span>
+              <input
+                v-model="maInput"
+                class="ma-in"
+                spellcheck="false"
+                @change="applyMaParams"
+                @keyup.enter="applyMaParams"
+              />
+            </div>
+          </div>
+        </section>
+
+        <section class="cfg-sec wide">
+          <div class="cfg-h">均线颜色</div>
+          <div class="ma-colors-body">
+            <div class="ma-colors-title">点色块修改，与 MA 参数一一对应</div>
+            <div class="cfg-checks">
+              <div v-for="(c, i) in maColors" :key="i" class="ma-color-row">
+                <span class="ma-name num">MA{{ maParams[i] }}</span>
+                <input type="color" class="ma-color" :value="cssColor(c)" @input="setMaColor(i, $event.target.value)" />
+                <span class="ma-hex num">{{ cssColor(c) }}</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+      <template #footer>
+        <div class="cfg-foot">
+          <button class="lnk" @click="resetConfig">恢复默认</button>
+          <span class="cfg-foot-tip">改动即时生效并自动保存</span>
+          <button class="cfg-done" @click="configOpen = false">完成</button>
+        </div>
+      </template>
+    </el-dialog>
     </div>
   </div>
 </template>
@@ -306,6 +342,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
+import { Setting } from '@element-plus/icons-vue';
 import StockList from './components/StockList.vue';
 import GroupTopBar from './components/GroupTopBar.vue';
 import KlineChart from './components/KlineChart.vue';
@@ -428,6 +465,25 @@ watch(barSpace, (v) => {
   } catch { /* 忽略 */ }
 }, { immediate: true });
 
+/** 配置弹窗：把复权/柱宽/指标/均线颜色等低频控件都收进来，工具栏只留高频按钮 */
+const configOpen = ref(false);
+
+/** 恢复默认配置（只重置看盘相关设置，不动自选股/分组/主题） */
+function resetConfig() {
+  mainInds.value = ['MA'];
+  maParams.value = [...MA_DEFAULT];
+  maColors.value = [...MA_COLORS_DEFAULT];
+  maInput.value = MA_DEFAULT.join(',');
+  subInd.value = 'MACD';
+  subInd2.value = '';
+  dimKline.value = false;
+  showChip.value = false;
+  showFenshiMark.value = true;
+  fq.value = '1';
+  setBarSpace(0);
+  ElMessage.success('已恢复默认配置');
+}
+
 /** MA 均线周期参数：默认 5/10/20/60，可在菜单里自定义（如 5,20,55,233） */
 const MA_DEFAULT = [5, 10, 20, 60];
 const maParams = ref(saved.ma && saved.ma.length ? [...saved.ma] : [...MA_DEFAULT]);
@@ -440,6 +496,18 @@ function fitMaColors(colors, params) {
   return params.map((_, i) => (colors && colors[i]) || MA_COLORS_DEFAULT[i % MA_COLORS_DEFAULT.length]);
 }
 const maColors = ref(fitMaColors(saved.maColors, maParams.value));
+/**
+ * 把 CSS 变量（如 var(--accent)）解析成实际颜色值：<input type="color"> 只认 #rrggbb，
+ * 直接给它 var() 会显示黑色，所以默认色是变量时要先换算。
+ */
+function cssColor(c) {
+  const v = String(c || '');
+  const m = v.match(/^var\(\s*(--[\w-]+)\s*\)$/);
+  if (!m) return v;
+  const resolved = getComputedStyle(document.documentElement).getPropertyValue(m[1]).trim();
+  return resolved || '#888888';
+}
+
 function setMaColor(i, color) {
   const arr = [...maColors.value];
   arr[i] = color;
@@ -963,6 +1031,16 @@ onBeforeUnmount(() => {
 }
 
 .periods,
+.cfg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cfg-ic {
+  font-size: 14px;
+}
+
 .ind {
   display: flex;
   flex-wrap: wrap;
@@ -1113,29 +1191,29 @@ onBeforeUnmount(() => {
 
 <style>
 /* K线柱宽弹层（el-popover 默认挂 body 下，需全局样式） */
-.bar-space-pop .bar-space-body {
+.config-dialog .bar-space-body {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
-.bar-space-pop .bar-space-title {
+.config-dialog .bar-space-title {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   font-size: 12px;
   color: var(--text-dim);
 }
-.bar-space-pop .bar-space-title .num {
+.config-dialog .bar-space-title .num {
   font-size: 14px;
   font-weight: 700;
   color: var(--accent);
 }
-.bar-space-pop .bar-space-row {
+.config-dialog .bar-space-row {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.bar-space-pop .bar-step {
+.config-dialog .bar-step {
   width: 24px;
   height: 22px;
   flex: none;
@@ -1148,11 +1226,11 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   cursor: pointer;
 }
-.bar-space-pop .bar-step:hover {
+.config-dialog .bar-step:hover {
   color: var(--accent);
   border-color: var(--accent);
 }
-.bar-space-pop .bar-space-range {
+.config-dialog .bar-space-range {
   flex: 1;
   min-width: 0;
   height: 18px;
@@ -1160,13 +1238,13 @@ onBeforeUnmount(() => {
   accent-color: var(--accent);
   cursor: pointer;
 }
-.bar-space-pop .bar-space-presets {
+.config-dialog .bar-space-presets {
   display: flex;
   align-items: center;
   gap: 5px;
 }
-.bar-space-pop .bar-preset,
-.bar-space-pop .bar-auto {
+.config-dialog .bar-preset,
+.config-dialog .bar-auto {
   flex: 1;
   padding: 3px 0;
   font-size: 11px;
@@ -1176,47 +1254,134 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   cursor: pointer;
 }
-.bar-space-pop .bar-preset.on {
+.config-dialog .bar-preset.on {
   color: #fff;
   background: var(--accent);
   border-color: var(--accent);
 }
-.bar-space-pop .bar-auto {
+.config-dialog .bar-auto {
   flex: 1.4;
 }
-.bar-space-pop .bar-preset:hover,
-.bar-space-pop .bar-auto:hover {
+.config-dialog .bar-preset:hover,
+.config-dialog .bar-auto:hover {
   border-color: var(--accent);
 }
-.bar-space-pop .bar-space-tip {
+.config-dialog .bar-space-tip {
   font-size: 10px;
   color: var(--muted-2);
   line-height: 1.4;
 }
 
+/* 配置弹窗：两列分区布局（弹窗 append-to-body，需要全局样式） */
+.config-dialog .el-dialog__body {
+  padding: 6px 16px 4px;
+  max-height: calc(100vh - 210px);
+  overflow: auto;
+}
+.config-dialog .cfg-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+.config-dialog .cfg-sec {
+  padding: 8px 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.config-dialog .cfg-sec.wide {
+  grid-column: 1 / -1;
+}
+.config-dialog .cfg-sec.span2 {
+  grid-column: span 2;
+}
+.config-dialog .cfg-h {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-strong);
+}
+.config-dialog .cfg-h .num {
+  font-size: 13px;
+  color: var(--accent);
+}
+.config-dialog .cfg-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  font-size: 12px;
+}
+.config-dialog .cfg-l {
+  flex: 0 0 50px;
+  color: var(--text-dim);
+}
+.config-dialog .cfg-tip {
+  font-size: 11px;
+  color: var(--muted-2);
+}
+.config-dialog .cfg-tip-block {
+  margin-top: 6px;
+  line-height: 1.5;
+}
+.config-dialog .cfg-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+  gap: 2px 10px;
+}
+.config-dialog .cfg-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.config-dialog .cfg-foot-tip {
+  flex: 1;
+  font-size: 11px;
+  color: var(--muted-2);
+  text-align: right;
+}
+.config-dialog .cfg-done {
+  padding: 5px 16px;
+  font-size: 12px;
+  color: #fff;
+  background: var(--accent);
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.config-dialog .cfg-done:hover {
+  filter: brightness(1.08);
+}
+.config-dialog .ind-menu {
+  padding: 0;
+}
+
 /* 均线颜色弹层（el-popover 默认挂 body 下，需全局样式） */
-.ma-colors-pop .ma-colors-body {
+.config-dialog .ma-colors-body {
   display: flex;
   flex-direction: column;
   gap: 5px;
 }
-.ma-colors-pop .ma-colors-title {
+.config-dialog .ma-colors-title {
   font-size: 11px;
   color: var(--text-dim);
   margin-bottom: 2px;
 }
-.ma-colors-pop .ma-color-row {
+.config-dialog .ma-color-row {
   display: flex;
   align-items: center;
   gap: 8px;
   font-size: 12px;
   color: var(--text);
 }
-.ma-colors-pop .ma-color-row .ma-name {
+.config-dialog .ma-color-row .ma-name {
   width: 54px;
   flex: none;
 }
-.ma-colors-pop .ma-color-row .ma-hex {
+.config-dialog .ma-color-row .ma-hex {
   color: var(--muted-2);
   font-size: 11px;
 }
