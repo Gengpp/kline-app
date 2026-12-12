@@ -2077,14 +2077,14 @@ defineExpose({
 /* 主图顶部信息条底色面板：位于 canvas 之下（::before 先于定位子元素绘制），
    让「代码/周期 + 时间开高低收成交量 + MA图例/指标」与下方 K 线区用颜色区分开。
    右侧留出价格轴宽度（RIGHT_PAD=76）；信息条已合并为一行（见 buildOneLineLegends），
-   高度只需盖住一行文字（约 22px），不再是原来的三行 64px。 */
+   高度约 28px（盖住一行文字并留少量上下余量），不再是原来的三行 64px。 */
 .chart::before {
   content: '';
   position: absolute;
   top: 0;
   left: 0;
   right: 76px;
-  height: 22px;
+  height: 28px;
   background: var(--tip-panel-bg);
   border-bottom: 1px solid var(--tip-panel-border);
   border-radius: 0 0 6px 0;
