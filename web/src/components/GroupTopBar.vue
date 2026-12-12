@@ -30,7 +30,7 @@
     <div class="gt-actions">
       <button class="gt-btn" title="新建自选股分组" @click="createGroupPrompt">＋ 分组</button>
       <button class="gt-btn" :disabled="!groups.length" title="把个股加入指定分组" @click="openAddDialog">＋ 个股</button>
-      <button class="gt-btn ghost" :disabled="!groups.length" title="重命名 / 排序 / 删除分组" @click="managerOpen = true">管理</button>
+      <button class="gt-btn ghost" title="新建 / 重命名 / 排序 / 删除分组" @click="managerOpen = true">管理</button>
     </div>
   </header>
 

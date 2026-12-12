@@ -14,7 +14,15 @@
           自选股
           <span class="count">{{ list.length }}<template v-if="list.length !== items.length"> / {{ items.length }}</template></span>
         </span>
-        <button class="tbtn" title="收起自选股" @click.stop="setFolded(true)">‹</button>
+        <div class="title-actions">
+          <button
+            class="tbtn batch-toggle"
+            :class="{ on: batchMode }"
+            :title="batchMode ? '退出批量选择' : '批量选择标的'"
+            @click.stop="toggleBatch"
+          >☑</button>
+          <button class="tbtn" title="收起自选股" @click.stop="setFolded(true)">‹</button>
+        </div>
       </div>
       <el-input
         v-model="keyword"
@@ -36,35 +44,7 @@
         </button>
       </div>
 
-      <!-- 分组筛选：与类型芯片叠加生效；＋打开分组管理 -->
-      <div class="group-bar">
-        <span class="gbar-label">分组</span>
-        <div class="gchips">
-          <button class="gchip" :class="{ on: activeGroup === 'all' }" @click="setActiveGroup('all')">
-            全部
-          </button>
-          <button
-            v-for="g in groups"
-            :key="g.id"
-            class="gchip"
-            :class="{ on: activeGroup === g.id }"
-            :title="`${g.name}（${memberCount(g)} 只）`"
-            @click="setActiveGroup(g.id)"
-          >
-            <span class="gname">{{ g.name }}</span>
-            <span class="gcount num">{{ memberCount(g) }}</span>
-          </button>
-          <button class="gchip gadd" title="新建 / 管理分组" @click="openGroupManager">＋</button>
-        </div>
-        <button
-          class="gicon"
-          :class="{ on: batchMode }"
-          :title="batchMode ? '退出批量选择' : '批量选择标的'"
-          @click="toggleBatch"
-        >☑</button>
-      </div>
-
-      <!-- 批量操作条：仅批量模式出现，避免日常看盘占用高度 -->
+      <!-- 批量操作条：仅批量模式出现，避免日常看盘占用高度；分组切换统一在顶部栏 -->
       <div v-if="batchMode" class="batch-bar">
         <span class="bcount">已选 <b class="num">{{ selectedIds.size }}</b></span>
         <button class="blnk" @click="selectAllVisible">全选</button>
@@ -930,6 +910,13 @@ function signed(v) {
   gap: 6px;
 }
 
+.title-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
 .tbtn {
   width: 22px;
   height: 20px;
@@ -944,10 +931,16 @@ function signed(v) {
   cursor: pointer;
 }
 
-.tbtn:hover {
-  color: var(--text-strong);
+.tbtn:hover,
+.tbtn.on {
+  color: var(--accent);
   border-color: var(--accent);
-  background: var(--hover-bg);
+  background: var(--accent-soft);
+}
+
+/* 批量选择入口收进标题栏，不再单独占一行分组栏 */
+.batch-toggle {
+  font-size: 11px;
 }
 
 .count {
@@ -981,101 +974,6 @@ function signed(v) {
 .chip.on {
   color: var(--accent);
   background: var(--accent-soft);
-  border-color: var(--accent);
-}
-
-/* 分组筛选条：横向滚动，避免分组多时把标题栏撑高 */
-.group-bar {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 7px;
-}
-
-.gbar-label {
-  flex: none;
-  font-size: 10px;
-  color: var(--muted-2);
-}
-
-.gchips {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  gap: 4px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-}
-
-.gchips::-webkit-scrollbar {
-  display: none;
-}
-
-.gchip {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  max-width: 94px;
-  padding: 3px 6px;
-  font-size: 10px;
-  color: var(--muted);
-  background: var(--panel-2);
-  border: 1px solid transparent;
-  border-radius: 4px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.gchip:hover {
-  color: var(--text);
-}
-
-.gchip.on {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-color: var(--accent);
-}
-
-.gname {
-  max-width: 54px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.gcount {
-  margin-left: 3px;
-  font-size: 9px;
-  color: var(--muted-2);
-}
-
-.gchip.on .gcount {
-  color: var(--accent);
-}
-
-.gchip.gadd {
-  width: 22px;
-  padding: 0;
-  justify-content: center;
-  font-size: 13px;
-}
-
-.gicon {
-  flex: none;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  font-size: 11px;
-  color: var(--muted);
-  background: var(--panel-3);
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  cursor: pointer;
-}
-
-.gicon:hover,
-.gicon.on {
-  color: var(--accent);
   border-color: var(--accent);
 }
 
