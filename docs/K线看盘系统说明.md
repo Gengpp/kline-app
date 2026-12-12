@@ -85,6 +85,17 @@ K 线图与分时图用了两套引擎：K 线用 klinecharts（专为金融图�
 
 窗格高度：主图占剩余空间自适应，成交量副图默认 120px、副图1 默认 140px、副图2 默认 120px（比旧版 86/96 明显加高，不再过矮）。副图之间的分隔条加粗到 4px，**鼠标按住分隔条上下拖动即可实时改变副图高度**（klinecharts v10 原生 `dragEnabled`，`onPaneDrag` 回调读取当前高度），minHeight 70px 保护主图不被挤没。拖动后的高度写入 `localStorage["kl-app-pane-heights"]`（`{vol, ind, ind2}`），刷新页面、切换个股、切换副图指标后均保持；首次打开或清除该 key 时回到默认 120/140/120。
 
+### 窗口 / 浏览器缩放自适应（2026-12-12）
+
+窗口缩放（拖浏览器窗口、折叠侧栏/右栏、Ctrl +/- 浏览器缩放）时，K 线必须跟着容器重排。原来只挂了 `ResizeObserver → chart.resize()`，画布确实变尺寸了，但有两处没跟上，看起来就是「K 线没自适应」：
+
+| 症状 | 根因 | 修法 |
+|---|---|---|
+| 窗口变窄后 K 线挤在左侧、右侧一大片空白 | `offsetRightDistance` 是按容器宽度算出来的像素值（数据不足一屏时给 `plotW - n*barSpace + 8`，短数据能到 470+px），resize 后没有重算，旧值直接把 K 线推出可视区 | 右距改为**固定贴价格轴**（行情软件惯例：数据不足一屏也右对齐，左侧留白），不再随数据量/宽度变化；`handleResize()` 里统一 `chart.resize()` + 右距 + 窗格高度/边框 + 筹码峰/MACD 刻度覆盖层重绘 |
+| 窗口变矮 / 开了三个副图时主图被压成 0 高 | `resizePanes()` 无条件套用持久化的副图高度（120/140/120 = 380px），容器不够就只剩主图被吃光 | 先算可用高度 = 容器高 - 时间轴 22px，够不到「副图总量 + 主图保底 180px」就按比例压缩副图（不低于 70px 下限），压缩值**不写回** `persistedPaneH`，窗口恢复后仍回到用户拖动过的高度 |
+
+`handleResize()` 用 `requestAnimationFrame` 合并高频 resize；另外监听 `matchMedia('(resolution: Xdppx)')` 的变化，处理「浏览器缩放 / 拖到不同 DPR 屏幕」时 CSS 尺寸不变但画布缓冲需要按新 dpr 重建的情况（klinecharts 内部也有一套 device-pixel-content-box 观察，双保险）。回归接口 `getViewportFit()` 返回 `{paneW, wrapW, mainH, offsetRight, lastBarX, dpr}` 供用例 47 断言。
+
 **副图统一背景 + 明亮边框（2026-12-11）**：原「副图配色」功能已移除（含按钮、`kl-app-pane-colors` 持久化与 App 状态）。成交量/MACD 副图背景统一设为透明，跟随主 K 线页面底色，不再允许单独染色；两个副图 pane 各加一圈 1px 明亮实线边框（暗黑 `rgba(170,186,210,0.55)`、白亮 `rgba(100,116,139,0.55)`）。实现为 `applyPaneFrames()` 设置 pane 容器 `border`/`transparent` 背景，并在初始化、`resizePanes`、`load`、主题切换后重新套用；因为切换副图指标会重建 pane DOM，边框必须随重建补一次，否则会只剩成交量有框、指标区无框。截图见 `images/看盘-副图统一背景与边框.png`。
 
 **主图顶部信息条底色面板（2026-12-04）**：K 线区左上角的「代码/周期 + 时间/开高低收/成交量 + MA 图例」三行信息条，加了一个独立底色面板与下方 K 线区区分——暗黑偏蓝 `rgba(28,37,59,0.92)`、白亮灰蓝 `rgba(226,232,240,0.95)`，随主题切换。实现说明：klinecharts v10 在 `showType:'standard'` 下不绘制背景框（`tooltip.rect` 样式只在 `'rect'` 模式生效，而 rect 模式会变成跟随十字光标的右侧竖排浮框，布局变化过大，弃用），因此用 `.chart::before` 伪元素画面板——位于 canvas 层之下、容器底色之上，纯 CSS 自适应（右侧让开 76px 价格轴、高 64px 盖住三行文字），颜色走 `--tip-panel-bg / --tip-panel-border` 双主题 CSS 变量。
@@ -506,3 +517,7 @@ localStorage 无存储时默认勾选 MA；存过之后严格尊重用户选择�
     用它做守卫时，只要开过一次分组管理/分时弹窗，方向键处理器就永久 early-return ——
     表现为**点侧栏不能切个股、点 K 线不能缩放**（两个 bug 同时出现）。
     正确做法是判断可见性：遍历 `.el-overlay`，`display/visibility/opacity` 都不为隐藏才算打开（`utils/dom.js` 的 `isModalOpen()`）。
+15. **`offsetRightDistance` 是按像素算的，窗口缩放后必须重算/归一**：数据不足一屏时若按
+    `plotW - n*barSpace + 8` 给它一个几百像素的值，窗口一变窄这个旧值还在，
+    K 线会被整块推到左边（右侧大片空白），看起来像「图表没自适应」。
+    本项目已改为固定贴价格轴；凡是按容器尺寸算出的像素量，都要在 resize 里重新求值。

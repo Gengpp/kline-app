@@ -3,7 +3,7 @@
 量化 K 线看盘工具：本地数据管道（新浪/东财/腾讯源采集 + SQLite）+ Node/Express API + Vue3/klinecharts 前端。仓库：`git@github.com:Gengpp/kline-app.git`（main 分支）。
 
 - 使用说明与界面截图：`docs/K线看盘系统说明.md`
-- UI 回归测试：`bash tools/ui_test_kline.sh`（说明见 `docs/UI回归测试说明.md`，49 用例）
+- UI 回归测试：`bash tools/ui_test_kline.sh`（说明见 `docs/UI回归测试说明.md`，50 用例）
 - 项目约定：开发完一个任务直接 commit + push；UI 改动须真实浏览器实测后再交付
 
 ---
@@ -60,6 +60,7 @@
 | 41 | 分时虚框开关 | 工具栏「弱化K线」右侧新增「分时虚框」开关：开启时在日 K 上有本地分时的交易日画淡蓝虚线框，关闭后 draw 实际为 0（框完全移除），状态持久化；底部图例随开关显隐 | 本次 | KlineChart 新增 `showFenshiMark` prop，FENSHI_MARK 自绘指标 draw 首行判断开关；新增 `fenshiDrawn` 计数与 `getFenshiMark()` 调试接口；App 状态存 `kl-app-indicator-choice.fenshi`（旧配置缺省=true） | 浏览器实测：立讯日K dates=196、开 drawn=15 → 关 show=false/drawn=0 → 再开 drawn=15，LS 同步；截图 `docs/images/看盘-分时虚框关闭.png`；回归 46/46（新增用例42） |
 | 42 | 页面顶部分组栏 | 整个页面最上方新增跨全宽分组总览栏：分组芯片显示名称/成员数/平均涨跌幅，点击与侧栏同步筛选；右侧「＋分组 / ＋个股 / 管理」；「＋个股」弹层可按名称/代码搜索并把个股批量加入目标分组；无分组显示空态引导 | 本次 | 新增 `GroupTopBar.vue` + `utils/groupStore.js`（模块级共享 groups/activeGroup/managerOpen），侧栏与管理弹层共用同一份状态；App 改为 `app-shell` 纵向布局，顶部栏全宽，下方 layout 占满剩余高度 | 浏览器实测：顶栏空态→新建「顶栏组」→添加 588170→芯片筛选出 1 行→「管理」打开同一分组弹层；侧栏原有分组用例全过；截图 `docs/images/看盘-顶部分组栏.png`；回归 46/46（新增用例43） |
 | 43 | 三副图 + 点击副图切换指标 + 方向键 bug 修复 | 副图最多 3 个：成交量（常驻）+ 副图1 + 副图2（工具栏新增「副图2」下拉，选「无」即收起）；**轻点副图1/副图2 窗格**按指标顺序循环切换（`MACD→KDJ→AO→…`），工具栏同步、成交量窗格固定；修复「点侧栏 ↑/↓ 不切个股、点 K 线 ↑/↓ 不缩放」——根因是弹窗守卫用了 `document.querySelector('.el-dialog')`，Element Plus 关闭后隐藏节点仍在 DOM | 本次 | KlineChart 新增 `PANE_IND2` 第三窗格 + `subInd2` prop、`getSubPanes()/cycle-sub` 事件；切换窗格改为「先建新、再删旧」避免窗格被移除后跳到最底部；MACD 标记拆成 `MACD_CROSS_MARK` / `MACD_CROSS_MARK2`，y 轴彩色刻度一张覆盖层按 `macdTicksByPane` 分窗格绘制；新增 `utils/dom.js` 的 `isModalOpen()/isTypingTarget()` 替换两处守卫 | 浏览器实测：初始 2 副图 → 加 KDJ = 3 副图（120/140/120，主图自适应）→ 刷新保持 → 选「无」回 2 副图；副图1 MACD→KDJ→AO、副图2 KDJ→AO、点成交量不变；开/关分组管理后残留 `.el-dialog`=1/可见=0，列表 ↑↓ 与图表 ↑ 缩放均正常；截图 `docs/images/看盘-三副图.png`、`docs/images/看盘-点击副图切换指标.png`；回归 49/49（新增用例44/45/46） |
+| 44 | 窗口缩放自适应 | 缩放浏览器窗口（或折叠侧栏/右栏、浏览器 Ctrl +/- 缩放）时，K 线画布跟随容器宽度/高度重排，不再出现「变窄后 K 线被推到左侧、右侧大片空白」；矮窗口下主图保底 180px，副图按比例压缩，不会被挤成 0 高 | 本次 | 根因是 `offsetRightDistance` 按容器宽度算出的像素值在 resize 后不重算（短数据可达 ~472px），把 K 线整块推左；现改为固定右距贴价格轴（行情软件惯例：数据不足一屏也右对齐）、`handleResize()` 统一做 chart.resize + 右距 + 窗格高度/边框 + 覆盖层重绘；新增 rAF 合并的 window resize 监听与 DPR（matchMedia resolution）监听；`resizePanes()` 按「容器高 - 时间轴 - 主图保底 180」压缩副图 | 浏览器实测：1600→1300→1100→900 逐级缩窄，画布宽=容器宽、右距恒 80、最后一根始终贴右；1100x700 + 三副图主图仍有 K 线（修复前 1100x760 三副图主图已被压到 91、660 高时直接 0）；截图 `docs/images/看盘-窗口自适应-窄窗口.png`、`docs/images/看盘-窗口自适应-矮窗口三副图.png`；回归 50/50（新增用例47） |
 
 配套改动：
 
@@ -77,7 +78,7 @@
 | 4 | 盘中实时增量 | launchd 每 5 分钟拉分时 1m/5m；三层闸门（周末/时间窗 → 交易日联网 → 拉取）+ 仅分时 + 尾根覆盖；脚本 `tools/intraday_live.sh` + `tools/install_live_scheduler.sh` |
 | 5 | 尾根覆盖修正 | `tools/intraday_fetch.py --incr` 同时间戳覆盖最新一根，避免进行中 bar 污染当日 VWAP |
 | 6 | 数据整体备份 | `tools/backup_data.sh`：./data rsync 镜像到 `/Users/jackman/Gemini/A-Kline/data`，含文件数校验，已挂进两条自动化 |
-| 7 | UI 回归测试 | `tools/ui_test_kline.sh` + `tools/ui_test_kline.cjs`：49 用例（playwright + 系统 Chrome），截图落 `data/logs/ui_test/` |
+| 7 | UI 回归测试 | `tools/ui_test_kline.sh` + `tools/ui_test_kline.cjs`：50 用例（playwright + 系统 Chrome），截图落 `data/logs/ui_test/` |
 | 8 | 分时量额口径修复 + 索引自动失效 | 东财成交量按品种换算（股票 ×100 / 转债 ×10 / 指数 ×1）+ 量额比自校准；`tools/fix_intraday_units.py` 修历史（带日线量校验与回滚）；后端分时索引改为按 `data/intraday/` 目录指纹失效，采集完成刷新即可见 |
 | 9 | 盘中采集故障修复（八进制 + 依赖兜底）+ 采集成功写 `data/last_update.json` 供前端新鲜度展示 | 见功能清单 #27 | 本次 | `tools/intraday_live.sh`、`tools/intraday_fetch.py`、`kline-app/server/src/store.js`/`index.js` | launchd 用 /usr/bin/python3 跑通（urllib 兜底，无需 scrapling） |
 

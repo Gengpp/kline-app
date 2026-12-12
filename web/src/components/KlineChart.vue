@@ -897,15 +897,39 @@ function applyMarks() {
 /**
  * 副图高度：主图吃掉剩余空间，副图用持久化高度（拖动分隔线后保持）。
  * dragEnabled 显式开启分隔线拖动（v10 默认为 true，写明以防版本差异）。
+ *
+ * 窗口变矮时若直接套用持久化高度，主图会被挤到 0（K 线直接看不见）。
+ * 所以先按「容器高度 - 时间轴 - 主图保底」算可用高度，不够就按比例压缩副图。
  */
+const PANE_MIN_MAIN = 180; // 主图保底高度
+const X_AXIS_H = 22;       // 底部时间轴高度
+
 function resizePanes() {
   if (!chart) return;
+  const ids = [PANE_VOL, PANE_IND];
+  if (props.subInd2 && paneExists(PANE_IND2)) ids.push(PANE_IND2);
+  const want = {
+    [PANE_VOL]: persistedPaneH.vol,
+    [PANE_IND]: persistedPaneH.ind,
+    [PANE_IND2]: persistedPaneH.ind2,
+  };
+  let total = 0;
   try {
-    chart.setPaneOptions({ id: PANE_VOL, height: persistedPaneH.vol, minHeight: PANE_H_MIN, dragEnabled: true });
-    chart.setPaneOptions({ id: PANE_IND, height: persistedPaneH.ind, minHeight: PANE_H_MIN, dragEnabled: true });
-    if (props.subInd2 && paneExists(PANE_IND2)) {
-      chart.setPaneOptions({ id: PANE_IND2, height: persistedPaneH.ind2, minHeight: PANE_H_MIN, dragEnabled: true });
-    }
+    const b = chart.getSize();
+    total = (b && b.height ? b.height : (el.value ? el.value.clientHeight : 0)) - X_AXIS_H;
+  } catch {
+    total = (el.value ? el.value.clientHeight : 0) - X_AXIS_H;
+  }
+  const wantSum = ids.reduce((s, id) => s + want[id], 0);
+  const maxSum = Math.max(ids.length * PANE_H_MIN, total - PANE_MIN_MAIN);
+  const scale = total > 0 && wantSum > maxSum ? maxSum / wantSum : 1;
+
+  try {
+    ids.forEach((id) => {
+      // 压缩时不写回 persistedPaneH：窗口恢复后仍回到用户拖动过的高度
+      const h = Math.max(PANE_H_MIN, Math.round(want[id] * scale));
+      chart.setPaneOptions({ id, height: h, minHeight: PANE_H_MIN, dragEnabled: true });
+    });
   } catch {
     /* 版本差异时忽略 */
   }
@@ -920,6 +944,61 @@ function paneExists(paneId) {
   } catch {
     return false;
   }
+}
+
+// ---------------- 窗口 / 浏览器缩放自适应 ----------------
+
+let resizeRaf = 0;
+
+/**
+ * 容器尺寸或 devicePixelRatio 变化后统一处理：
+ * 1) chart.resize() 重排画布（klinecharts 会按新宽高和 dpr 重建 canvas 缓冲）；
+ * 2) 重算右距 —— 这一步最容易漏，漏了就是「窗口变窄后 K 线被推到左边、右侧一片空白」；
+ * 3) 副图高度/边框重新套用；4) 筹码峰与 MACD 刻度覆盖层重绘。
+ */
+function handleResize() {
+  if (!chart || !el.value) return;
+  try {
+    chart.resize();
+  } catch {
+    /* 版本差异时忽略 */
+  }
+  syncRightOffset();
+  resizePanes();
+  scheduleChip();
+  scheduleAxisDraw();
+}
+
+/** resize 事件密集（拖窗口/缩放浏览器），合并到一帧内执行 */
+function scheduleResize() {
+  if (resizeRaf) return;
+  resizeRaf = requestAnimationFrame(() => {
+    resizeRaf = 0;
+    handleResize();
+  });
+}
+
+/**
+ * 浏览器缩放（Ctrl +/-）或把窗口拖到不同 DPR 的屏幕时，CSS 尺寸可能不变，
+ * ResizeObserver 不会触发，但 canvas 缓冲需要按新 dpr 重建（否则 K 线发虚）。
+ * matchMedia('(resolution: Xdppx)') 在 dpr 变化时 change，每次重新绑定新的 dpr 值。
+ */
+let dprQuery = null;
+function onDprChange() {
+  bindDprWatch();
+  scheduleResize();
+}
+function bindDprWatch() {
+  if (typeof window.matchMedia !== 'function') return;
+  if (dprQuery) {
+    try {
+      dprQuery.removeEventListener('change', onDprChange);
+    } catch {
+      /* 老浏览器只支持 addListener，忽略 */
+    }
+  }
+  dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+  if (dprQuery.addEventListener) dprQuery.addEventListener('change', onDprChange);
 }
 
 /**
@@ -1082,6 +1161,24 @@ let lastEmittedBarSpace = null;
  * 应用柱宽并同步右距。scale=false（默认）直接设绝对值；K 线铺不满绘图区时左对齐。
  * 缩放时沿用同一套右距逻辑，避免缩放后稀疏 K 线又挤到右边。
  */
+/**
+ * 右距（offsetRightDistance）：最后一根 K 线距离绘图区右边缘的距离，固定为默认值 = 贴住价格轴。
+ *
+ * 旧实现按「容器宽度 - 数据总宽」算这个值（数据不足一屏时给一个很大的右距），
+ * 结果是 K 线被推到左边、右侧留一大片空白；窗口一变窄，旧的像素值还留着，
+ * 数据直接被推出可视区 —— 也就是「窗口缩放后 K 线没自适应」。
+ * 现在不随数据量变化：数据不足一屏时按行情软件惯例右对齐（左侧留白），
+ * 数据超出一屏时同样贴右，缩放窗口后只需保证这里不被旧值污染。
+ */
+function syncRightOffset() {
+  if (!chart) return;
+  try {
+    chart.setOffsetRightDistance(DEFAULT_OFFSET_RIGHT);
+  } catch {
+    /* 版本差异时忽略 */
+  }
+}
+
 function applyBarSpace(space) {
   if (!chart || !el.value) return;
   // 保留小数：↑/↓ 锚点缩放得到的是小数柱宽，取整会让切标的后柱宽跳变
@@ -1090,13 +1187,10 @@ function applyBarSpace(space) {
   persistedBarSpace = s;
   try {
     chart.setBarSpace(s);
-    const w = el.value.clientWidth || 900;
-    const n = props.data && props.data.bars ? props.data.bars.length : 0;
-    const plotW = w - 64; // 扣除右侧价格轴
-    chart.setOffsetRightDistance(n * s < plotW ? Math.max(DEFAULT_OFFSET_RIGHT, plotW - n * s + 8) : DEFAULT_OFFSET_RIGHT);
   } catch {
     /* 版本差异时忽略，库会自行适配 */
   }
+  syncRightOffset();
   // 回写工具栏：键盘缩放、自适应首次计算与外部设置共用同一份显示/持久化状态
   lastEmittedBarSpace = s;
   emit('update:barSpace', s);
@@ -1586,11 +1680,12 @@ onMounted(() => {
   window.addEventListener('keydown', onZoomKeydown);
 
   ro = new ResizeObserver(() => {
-    if (!chart) return;
-    chart.resize();
-    scheduleChip();
+    scheduleResize();
   });
   ro.observe(el.value);
+  // 窗口缩放：滚动条变化 / 侧栏折叠 / 右栏拖拽都会改容器宽度，统一在 handleResize 里重算
+  window.addEventListener('resize', scheduleResize);
+  bindDprWatch();
 
   load();
   // 初始即为弱化模式时（localStorage 恢复），覆盖默认蜡烛色
@@ -1606,6 +1701,19 @@ function onChartLeave() {
 
 onBeforeUnmount(() => {
   clearTimeout(paneSaveTimer);
+  if (resizeRaf) {
+    cancelAnimationFrame(resizeRaf);
+    resizeRaf = 0;
+  }
+  if (dprQuery) {
+    try {
+      dprQuery.removeEventListener('change', onDprChange);
+    } catch {
+      /* 忽略 */
+    }
+    dprQuery = null;
+  }
+  window.removeEventListener('resize', scheduleResize);
   if (ro) {
     ro.disconnect();
     ro = null;
@@ -1834,6 +1942,30 @@ defineExpose({
       vol: { ...info(PANE_VOL, volInds.find((n) => n === 'VOL') ? 'VOL' : volInds[0]), indicators: volInds },
       ind: { ...info(PANE_IND, inds1[0]), indicators: inds1 },
       ind2: { ...info(PANE_IND2, inds2[0]), indicators: inds2 },
+    };
+  },
+  /** 只读：窗口自适应状态（画布/容器尺寸、右距、最后一根 K 线位置、主图高度），供回归断言 */
+  getViewportFit: () => {
+    if (!chart || !el.value) return null;
+    let pane = null;
+    try { pane = chart.getSize(); } catch { pane = null; }
+    let main = null;
+    try { main = chart.getSize(PANE_MAIN, 'root'); } catch { main = null; }
+    let lastX = null;
+    try {
+      const list = chart.getDataList();
+      const pt = list.length ? chart.convertToPixel([{ dataIndex: list.length - 1 }], { paneId: PANE_MAIN }) : null;
+      if (Array.isArray(pt) && pt[0]) lastX = pt[0].x;
+    } catch { lastX = null; }
+    return {
+      paneW: pane ? pane.width : null,
+      paneH: pane ? pane.height : null,
+      wrapW: el.value.clientWidth,
+      wrapH: el.value.clientHeight,
+      mainH: main ? main.height : null,
+      offsetRight: typeof chart.getOffsetRightDistance === 'function' ? chart.getOffsetRightDistance() : null,
+      lastBarX: lastX,
+      dpr: window.devicePixelRatio,
     };
   },
   /** 只读：当前副图高度状态（供回归断言默认高度 / 拖动持久化） */

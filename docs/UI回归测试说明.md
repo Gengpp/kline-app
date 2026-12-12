@@ -14,7 +14,7 @@ bash tools/ui_test_kline.sh
 - 直接跑 Node 脚本（跳过服务管理）：`node tools/ui_test_kline.cjs --url http://127.0.0.1:5273`
 - 退出码：`0` 全部通过，`1` 有失败（可接 CI / 自动化）
 
-## 二、覆盖用例（49 项）
+## 二、覆盖用例（50 项）
 
 > **被测标的固定为「立讯精密」（002475.SZ）**：页面加载后自动搜索并点选该股（用例 1b），
 > 后续单击/双击/键盘切换等用例均基于它；刷新（用例 5）后也会重新选回。
@@ -70,6 +70,7 @@ bash tools/ui_test_kline.sh
 | 44 | 三副图 | `getSubPanes()` 初始 `count=2`（成交量+副图1，无副图2）；「副图2」下拉选 KDJ → `count=3`、`ind2.indicator=KDJ`、三个窗格高度均 >0 → 刷新后仍 3 副图且指标保持 → 选「无」→ `count=2`、`ind2.exists=false`；截图 `44-three-panes.png` / `44-two-panes.png` |
 | 45 | 点击副图切换指标 | 副图1=MACD、副图2=KDJ，点副图1 中心 → `MACD→KDJ`，再点 → `AO`；点副图2 中心 → `KDJ→AO`（两个窗格独立循环）；点成交量窗格 → 指标不变、`vol.indicator` 仍为 `VOL`；截图 `45-click-sub-cycle.png` |
 | 46 | 弹窗关闭后方向键仍生效 | 打开「分组管理」弹层再关闭 → 断言 `.el-dialog` 节点仍存在（`n>0`）但可见数为 0；随后点侧栏行按 `↓` 选中股变化、点主图按 `↑` 柱宽增大（修复前两者都失效）；截图 `46-keyboard-after-dialog.png` |
+| 47 | 窗口缩放自适应 | 选短数据标的（丰茂转债 62 根日K）并把柱宽设 4px，1600 宽下 `getViewportFit().offsetRight=80`（旧实现 ~724 会把 K 线推左）；缩到 1100x760 → 画布宽=容器宽、右距仍 80、最后一根 x 落在容器右半区；再开副图2 并缩到 1100x620 → `mainH >= 60`（修复前三副图 + 矮窗口主图直接 0）；最后还原视口/柱宽并选回立讯精密；截图 `47-resize-width.png` / `47-resize-height.png` |
 | 11 | 控制台 | 全程 0 报错 |
 
 ## 三、产出
