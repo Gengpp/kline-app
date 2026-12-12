@@ -195,11 +195,26 @@
           <span class="lbl">副图</span>
           <el-select
             v-model="subInd"
+            class="sel-sub"
             size="small"
             style="width: 92px"
             :teleported="false"
             filterable
           >
+            <el-option v-for="s in SUB_IND_LIST" :key="s" :label="s" :value="s" />
+          </el-select>
+          <span class="lbl">副图2</span>
+          <el-select
+            v-model="subInd2"
+            class="sel-sub2"
+            size="small"
+            style="width: 92px"
+            :teleported="false"
+            filterable
+            placeholder="无"
+            title="第三个副图窗格；选「无」即关闭，点副图区域可按顺序快速切换"
+          >
+            <el-option label="无" value="" />
             <el-option v-for="s in SUB_IND_LIST" :key="s" :label="s" :value="s" />
           </el-select>
         </div>
@@ -211,6 +226,7 @@
         :data="kline"
         :main-inds="mainInds"
         :sub-ind="subInd"
+        :sub-ind2="subInd2"
         :stock-code="active ? active.id : ''"
         :stock-kind="active ? active.kind : ''"
         :stock-name="active ? active.name : ''"
@@ -228,6 +244,7 @@
         @update:bar-space="onBarSpaceUpdate"
         @pick-bar="openIntraday"
         @chart-focus="keyContext = 'chart'"
+        @cycle-sub="cycleSub"
       />
       <MultiDayIntraday
         v-else
@@ -336,6 +353,8 @@ function loadIndChoice() {
       return {
         main: Array.isArray(v.main) ? v.main.filter((m) => MAIN_IND_LIST.includes(m)) : null,
         sub: typeof v.sub === 'string' && SUB_IND_LIST.includes(v.sub) ? v.sub : null,
+        // 副图2（第三个副图窗格）；'' / 缺省 = 不显示
+        sub2: typeof v.sub2 === 'string' && SUB_IND_LIST.includes(v.sub2) ? v.sub2 : '',
         dim: v.dim === true,
         chip: v.chip === true,
         // 旧配置没有该字段 → 默认开启，保持原有「有分时就有虚框」行为
@@ -355,6 +374,8 @@ const saved = loadIndChoice();
 // saved.main 为 null（无存储）→ 默认勾选 MA；为空数组（用户取消全部主图指标）→ 尊重裸 K 线
 const mainInds = ref(saved.main ? [...saved.main].sort((a, b) => (a === 'MA' ? -1 : b === 'MA' ? 1 : 0)) : ['MA']);
 const subInd = ref(saved.sub || 'MACD');
+/** 第二个指标副图（第三个副图窗格）；'' = 不显示，只有成交量 + 副图1 两个副图 */
+const subInd2 = ref(saved.sub2 || '');
 const dimKline = ref(!!saved.dim);
 /** 筹码峰：在主图右侧叠加持仓成本分布（红=获利/绿=套牢，跟随十字光标） */
 const showChip = ref(!!saved.chip);
@@ -452,12 +473,13 @@ function applyMaParams() {
   maInput.value = arr.join(',');
 }
 
-watch([mainInds, subInd, dimKline, showChip, showFenshiMark, maParams, maColors, fq], () => {
+watch([mainInds, subInd, subInd2, dimKline, showChip, showFenshiMark, maParams, maColors, fq], () => {
   localStorage.setItem(
     IND_KEY,
     JSON.stringify({
       main: mainInds.value,
       sub: subInd.value,
+      sub2: subInd2.value,
       dim: dimKline.value,
       chip: showChip.value,
       fenshi: showFenshiMark.value,
@@ -467,6 +489,21 @@ watch([mainInds, subInd, dimKline, showChip, showFenshiMark, maParams, maColors,
     }),
   );
 });
+
+/**
+ * 点击副图窗格 → 按副图指标顺序切到下一个（同花顺式轻点换副图）。
+ * which：'ind' = 副图1，'ind2' = 副图2（第三个副图）。
+ */
+function cycleSub(which) {
+  if (which === 'ind2') {
+    if (!subInd2.value) return;
+    const i = SUB_IND_LIST.indexOf(subInd2.value);
+    subInd2.value = SUB_IND_LIST[(i + 1) % SUB_IND_LIST.length];
+    return;
+  }
+  const i = SUB_IND_LIST.indexOf(subInd.value);
+  subInd.value = SUB_IND_LIST[(i + 1) % SUB_IND_LIST.length];
+}
 
 function toggleMain(m) {
   const i = mainInds.value.indexOf(m);

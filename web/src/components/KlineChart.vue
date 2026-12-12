@@ -3,8 +3,8 @@
     <div ref="el" class="chart" />
     <!-- 筹码峰叠加层：与主图共用价格轴，跟随十字光标显示「截至那天」的成本分布 -->
     <canvas v-show="showChip && !empty" ref="chipEl" class="chip-canvas" />
-    <!-- MACD y 轴彩色刻度覆盖层：同花顺式「正红负绿」，盖住原生单色刻度 -->
-    <canvas v-show="subInd === 'MACD' && !empty" ref="axisEl" class="axis-canvas" />
+    <!-- MACD y 轴彩色刻度覆盖层：同花顺式「正红负绿」，盖住原生单色刻度（两个指标副图共用一张覆盖层） -->
+    <canvas v-show="(subInd === 'MACD' || subInd2 === 'MACD') && !empty" ref="axisEl" class="axis-canvas" />
     <!-- 十字光标联动行情面板（同花顺式）：跟随光标偏移显示、不遮住正在查看的蜡烛，未悬停时隐藏 -->
     <div v-if="panel && !empty && crossPos" class="hover-panel" :style="panelStyle">
       <div class="hp-row hp-time">
@@ -72,7 +72,7 @@ const RIGHT_PAD_CHIP = 76;
 const CHIP_AXIS_SIZE = CHIP_W + RIGHT_PAD_CHIP + 4; // 190：多留 4px 间隙
 
 /** 副图默认高度（比 klinecharts 默认明显加高，避免成交量/MACD 挤成一条缝） */
-const PANE_H_DEFAULT = { vol: 120, ind: 140 };
+const PANE_H_DEFAULT = { vol: 120, ind: 140, ind2: 120 };
 const PANE_H_MIN = 70;
 const PANE_H_KEY = 'kl-app-pane-heights';
 function loadPaneHeights() {
@@ -82,6 +82,7 @@ function loadPaneHeights() {
     return {
       vol: ok(v.vol) ? v.vol : PANE_H_DEFAULT.vol,
       ind: ok(v.ind) ? v.ind : PANE_H_DEFAULT.ind,
+      ind2: ok(v.ind2) ? v.ind2 : PANE_H_DEFAULT.ind2,
     };
   } catch {
     return { ...PANE_H_DEFAULT };
@@ -111,6 +112,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { init, dispose, registerIndicator } from 'klinecharts';
 import { calcChipDistribution } from '../utils/chipDistribution.js';
 import { chartPalette, THS_MACD_COLORS as THS } from '../utils/theme.js';
+import { isModalOpen, isTypingTarget } from '../utils/dom.js';
 
 const props = defineProps({
   data: { type: Object, default: null },
@@ -118,6 +120,8 @@ const props = defineProps({
   mainInds: { type: Array, default: () => ['MA'] },
   /** 副图窗格当前指标名 */
   subInd: { type: String, default: 'MACD' },
+  /** 第二个指标副图（第三个副图窗格）；'' = 不显示该窗格 */
+  subInd2: { type: String, default: '' },
   stockCode: { type: String, default: '' },
   stockKind: { type: String, default: '' },
   stockName: { type: String, default: '' },
@@ -142,7 +146,7 @@ const props = defineProps({
   /** K 线柱宽（barSpace）：0=自适应（可见约 120 根），2~40 由工具栏/键盘缩放指定 */
   barSpace: { type: Number, default: 0 },
 });
-const emit = defineEmits(['pick-bar', 'chart-focus', 'update:barSpace']);
+const emit = defineEmits(['pick-bar', 'chart-focus', 'update:barSpace', 'cycle-sub']);
 
 /** 当前主题调色板：所有 canvas 绘制都从这里取色 */
 const pal = computed(() => chartPalette(props.theme));
@@ -158,10 +162,16 @@ let tsList = [];
 const PANE_MAIN = 'candle_pane';
 const PANE_VOL = 'pane_vol';
 const PANE_IND = 'pane_ind';
+/** 第二个指标副图窗格：成交量 + 副图1 + 副图2 = 3 个副图 */
+const PANE_IND2 = 'pane_ind2';
 const MARK_ID = 'fenshi_mark';
 const LIMIT_ID = 'limit_up_mark';
 const CROSS_ID = 'macd_cross_mark';
+const CROSS_ID2 = 'macd_cross_mark2';
 const VISIBLE_BARS = 120;
+
+/** 各指标副图最近一次绘制时的 y 轴刻度（paneId → ticks）：供 axis-canvas 覆盖层按正负着色 */
+const macdTicksByPane = new Map();
 
 /** 本地有分时的交易日（YYYY-MM-DD），用于在主图上标注 */
 const markSet = new Set();
@@ -286,21 +296,16 @@ registerIndicator({
  * - 金叉：红圆角框白字 + 框底朝下小三角，画在交叉柱上方；死叉反之画在下方
  * - calc 返回空数组、完全靠 draw 自绘，返回 true 表示不交给库默认绘制
  */
-registerIndicator({
-  name: 'MACD_CROSS_MARK',
-  shortName: '',
-  series: 'normal',
-  calc: () => [],
-  shouldUpdate: () => true,
-  draw: ({ ctx, chart, xAxis, yAxis }) => {
-    const inds = chart.getIndicators({ paneId: PANE_IND });
+function crossMarkerDraw(paneId) {
+  return ({ ctx, chart, xAxis, yAxis }) => {
+    const inds = chart.getIndicators({ paneId });
     const macd = inds.find((x) => x.name === 'MACD');
     // 顺带缓存副图 y 轴刻度，供 axis-canvas 覆盖层按正负着色
     try {
-      macdTicks = yAxis.getTicks().map((t) => ({
+      macdTicksByPane.set(paneId, yAxis.getTicks().map((t) => ({
         value: Number(t.value), text: t.text, coord: t.coord,
-      })).filter((t) => Number.isFinite(t.value));
-    } catch { macdTicks = []; }
+      })).filter((t) => Number.isFinite(t.value)));
+    } catch { macdTicksByPane.set(paneId, []); }
 
     const res = macd && macd.result;
     if (!res || res.length < 2) return true;
@@ -370,8 +375,22 @@ registerIndicator({
     ctx.restore();
     scheduleAxisDraw();
     return true;
-  },
-});
+  };
+}
+
+/** 每个指标副图各自的金叉/死叉标记：id 唯一，否则两个窗格会互相顶掉 */
+function crossMarkerConfig(name, paneId) {
+  return {
+    name,
+    shortName: '',
+    series: 'normal',
+    calc: () => [],
+    shouldUpdate: () => true,
+    draw: crossMarkerDraw(paneId),
+  };
+}
+registerIndicator(crossMarkerConfig('MACD_CROSS_MARK', PANE_IND));
+registerIndicator(crossMarkerConfig('MACD_CROSS_MARK2', PANE_IND2));
 
 /**
  * 自定义指标：收盘价线（CLINE）。
@@ -794,7 +813,9 @@ function buildPanes() {
   chart.createIndicator({ name: 'FENSHI_MARK', id: MARK_ID, paneId: PANE_MAIN }, true);
   chart.createIndicator({ name: 'LIMIT_UP_MARK', id: LIMIT_ID, paneId: PANE_MAIN }, true);
   chart.createIndicator({ name: 'VOL', paneId: PANE_VOL });
-  chart.createIndicator(subCreate(), true);
+  chart.createIndicator(subCreate(PANE_IND, props.subInd), true);
+  // 第三个副图：只有用户选了副图2 才创建，避免常驻空白窗格
+  if (props.subInd2) chart.createIndicator(subCreate(PANE_IND2, props.subInd2), true);
   applyMacdStyle();
   resizePanes();
 }
@@ -830,12 +851,12 @@ const SUB_PRECISION = {
   KDJ: 1, RSI: 1, WR: 1, PSY: 1, CCI: 1,
 };
 
-function subCreate() {
+function subCreate(paneId = PANE_IND, name = props.subInd) {
   return {
-    name: props.subInd,
-    id: props.subInd,
-    paneId: PANE_IND,
-    precision: SUB_PRECISION[props.subInd] ?? 2,
+    name,
+    id: name,
+    paneId,
+    precision: SUB_PRECISION[name] ?? 2,
   };
 }
 
@@ -882,11 +903,23 @@ function resizePanes() {
   try {
     chart.setPaneOptions({ id: PANE_VOL, height: persistedPaneH.vol, minHeight: PANE_H_MIN, dragEnabled: true });
     chart.setPaneOptions({ id: PANE_IND, height: persistedPaneH.ind, minHeight: PANE_H_MIN, dragEnabled: true });
+    if (props.subInd2 && paneExists(PANE_IND2)) {
+      chart.setPaneOptions({ id: PANE_IND2, height: persistedPaneH.ind2, minHeight: PANE_H_MIN, dragEnabled: true });
+    }
   } catch {
     /* 版本差异时忽略 */
   }
   // 切换指标/重建 pane 后 DOM 可能换新，边框要重新补一次
   applyPaneFrames();
+}
+
+/** 窗格是否还存在（副图2 关闭后会被 klinecharts 直接移除） */
+function paneExists(paneId) {
+  try {
+    return !!chart.getSize(paneId, 'root');
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -912,6 +945,7 @@ function applyPaneFrames() {
   };
   set(PANE_VOL);
   set(PANE_IND);
+  if (paneExists(PANE_IND2)) set(PANE_IND2);
 }
 
 /** 分隔线拖动：读取两个副图当前高度并持久化，切指标/切标的/刷新后不丢失 */
@@ -922,6 +956,10 @@ function onPaneDrag() {  if (!chart) return;
     const i = chart.getPaneOptions(PANE_IND);
     if (v && Number.isFinite(v.height)) persistedPaneH.vol = Math.round(v.height);
     if (i && Number.isFinite(i.height)) persistedPaneH.ind = Math.round(i.height);
+    if (props.subInd2) {
+      const i2 = chart.getPaneOptions(PANE_IND2);
+      if (i2 && Number.isFinite(i2.height)) persistedPaneH.ind2 = Math.round(i2.height);
+    }
   } catch {
     /* 忽略 */
   }
@@ -930,12 +968,32 @@ function onPaneDrag() {  if (!chart) return;
   paneSaveTimer = window.setTimeout(savePaneHeights, 200);
 }
 
-function switchIndicator() {
+/**
+ * 切换某个指标副图窗格：name 为空 = 关闭该窗格。
+ * 注意顺序：先建新指标、再删旧指标。若先删后建，窗格会被 klinecharts 当作空窗格移除，
+ * 重新创建时只能追加到最下面 —— 三个副图时表现为「切换副图1 后它跳到最底部」。
+ */
+function switchSubPane(paneId, name) {
   if (!chart) return;
-  chart.removeIndicator({ paneId: PANE_IND });
-  chart.createIndicator(subCreate(), true);
-  applyMacdStyle();
-  resizePanes();
+  let olds = [];
+  try {
+    olds = chart.getIndicators({ paneId });
+  } catch {
+    olds = [];
+  }
+  if (name && olds.some((x) => x.name === name)) return; // 已是该指标，无需重建
+  if (name) chart.createIndicator(subCreate(paneId, name), true);
+  olds.forEach((x) => {
+    try {
+      chart.removeIndicator({ paneId, id: x.id });
+    } catch {
+      /* 不存在时忽略 */
+    }
+  });
+  if (!name) {
+    // 清空后该窗格被库移除，边框 / 刻度缓存一并失效
+    macdTicksByPane.set(paneId, []);
+  }
 }
 
 /**
@@ -946,10 +1004,14 @@ function switchIndicator() {
  */
 function applyMacdStyle() {
   if (!chart) return;
-  const isMacd = props.subInd === 'MACD';
+  /** 哪些副图窗格当前是 MACD（副图1 / 副图2 可任意组合，也可两个都是 MACD） */
+  const macdPanes = [];
+  if (props.subInd === 'MACD') macdPanes.push({ paneId: PANE_IND, name: 'MACD_CROSS_MARK', id: CROSS_ID });
+  if (props.subInd2 === 'MACD') macdPanes.push({ paneId: PANE_IND2, name: 'MACD_CROSS_MARK2', id: CROSS_ID2 });
   // 先清掉旧标记（幂等）
   try { chart.removeIndicator({ paneId: PANE_IND, id: CROSS_ID }); } catch { /* 不存在忽略 */ }
-  if (!isMacd) return;
+  try { chart.removeIndicator({ paneId: PANE_IND2, id: CROSS_ID2 }); } catch { /* 不存在忽略 */ }
+  if (!macdPanes.length) return;
 
   chart.overrideIndicator({
     id: 'MACD',
@@ -1005,7 +1067,9 @@ function applyMacdStyle() {
       };
     },
   });
-  chart.createIndicator({ name: 'MACD_CROSS_MARK', id: CROSS_ID, paneId: PANE_IND }, true);
+  macdPanes.forEach((p) => {
+    chart.createIndicator({ name: p.name, id: p.id, paneId: p.paneId }, true);
+  });
 }
 
 const DEFAULT_OFFSET_RIGHT = 80; // klinecharts 默认右距：K 线贴右侧显示
@@ -1151,9 +1215,47 @@ function onContextMenu(e) {
   selectBar(next);
 }
 
-/** 图表区域点击 → 通知外层把 ↑/↓ 上下文切到「缩放」 */
-function onChartFocus() {
+/** 根据鼠标 Y 坐标判断落在哪个窗格（主图 / 成交量 / 副图1 / 副图2），跨窗格点击语义要靠它区分 */
+function paneAtClientY(clientY) {
+  if (!chart || !el.value) return null;
+  const rect = el.value.getBoundingClientRect();
+  const y = clientY - rect.top;
+  for (const id of [PANE_MAIN, PANE_VOL, PANE_IND, PANE_IND2]) {
+    try {
+      const b = chart.getSize(id, 'root');
+      if (!b) continue;
+      const top = Number.isFinite(b.top) ? b.top : 0;
+      if (y >= top && y <= top + b.height) return id;
+    } catch {
+      /* 窗格不存在时忽略 */
+    }
+  }
+  return null;
+}
+
+/** 按下位置：用于区分「点击副图切换指标」和「拖动/框选」 */
+let downPt = null;
+
+/** 图表区域点击 → 通知外层把 ↑/↓ 上下文切到「缩放」；并记下按下位置 */
+function onChartFocus(e) {
   emit('chart-focus');
+  if (e && Number.isFinite(e.clientX)) downPt = { x: e.clientX, y: e.clientY };
+}
+
+/**
+ * 点击副图窗格 → 按指标顺序切到下一个（同花顺式轻点换副图）。
+ * 成交量窗格固定不换；两个指标副图各自循环自己的指标列表。
+ * 拖动分隔线 / 框选会移动超过阈值，此时不触发切换。
+ */
+function onChartClick(e) {
+  if (!chart || empty.value || !el.value) return;
+  const start = downPt;
+  downPt = null;
+  if (!start) return;
+  if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 5) return;
+  const paneId = paneAtClientY(e.clientY);
+  if (paneId === PANE_IND) emit('cycle-sub', 'ind');
+  else if (paneId === PANE_IND2 && props.subInd2) emit('cycle-sub', 'ind2');
 }
 
 /** 方向键：↑/↓ 锚点缩放，←/→ 逐根切换选中柱；仅 keyContext==='chart' 时响应 */
@@ -1161,7 +1263,8 @@ function onZoomKeydown(e) {
   if (props.keyContext !== 'chart') return;
   const t = e.target;
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-  if (document.querySelector('.el-dialog')) return; // 分时弹窗打开时不响应
+  if (isTypingTarget(e)) return; // 下拉框 / 输入框里的方向键有原生含义
+  if (isModalOpen()) return; // 弹窗（分时 / 分组管理等）打开时不响应
   const k = e.key;
   if (k !== 'ArrowUp' && k !== 'ArrowDown' && k !== 'ArrowLeft' && k !== 'ArrowRight') return;
   e.preventDefault();
@@ -1178,8 +1281,6 @@ let chipInfo = null;
 
 // ---------------- MACD y 轴彩色刻度叠加层 ----------------
 const axisEl = ref(null);
-/** 由 MACD_CROSS_MARK 的 draw 回调写入的当前副图 y 轴刻度（含 value/text），供覆盖层着色绘制 */
-let macdTicks = [];
 /** setup 内注入的刻度重绘钩子（marker draw 后触发，保持覆盖层与缩放/平移同步） */
 let scheduleAxisDraw = () => {};
 
@@ -1281,10 +1382,20 @@ function scheduleChip() {
 /**
  * 绘制 MACD 副图 y 轴彩色刻度（同花顺式：正红、负绿、零附近中性色）。
  * 覆盖层盖住原生单色 tickText：先用窗格背景色矩形擦掉原文字，再按 value 正负重画。
- * 刻度数据来自 MACD_CROSS_MARK draw 回调写入的 macdTicks，随缩放/平移自动同步。
+ * 一张覆盖层同时服务两个指标副图（各自窗格按 macdTicksByPane 里的刻度绘制），
+ * 刻度数据来自 MACD_CROSS_MARK / MACD_CROSS_MARK2 的 draw 回调，随缩放/平移自动同步。
  */
 function drawMacdAxis() {
-  if (props.subInd !== 'MACD' || !chart || empty.value || !axisEl.value || !macdTicks.length) return;
+  const showsMacd = props.subInd === 'MACD' || props.subInd2 === 'MACD';
+  if (!showsMacd || !chart || empty.value || !axisEl.value) return;
+  const panes = [];
+  if (props.subInd === 'MACD') panes.push(PANE_IND);
+  if (props.subInd2 === 'MACD') panes.push(PANE_IND2);
+  const items = panes
+    .map((id) => ({ id, ticks: macdTicksByPane.get(id) || [] }))
+    .filter((x) => x.ticks.length);
+  if (!items.length) return;
+
   const canvas = axisEl.value;
   const rect = el.value.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
@@ -1301,46 +1412,49 @@ function drawMacdAxis() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
 
-  // y 轴区域（相对整个 chart 容器）：PANE_IND 的 yAxis position
-  let ax;
-  try { ax = chart.getSize(PANE_IND, 'yAxis'); } catch { ax = null; }
-  if (!ax || !Number.isFinite(ax.left)) return;
-  const pad = 6;
-  const x0 = ax.left - pad;
-  const aw = ax.width + pad * 2;
-
-  // 窗格背景色：统一跟随页面 --bg（副图已无自定义配色）
-  let bg = '';
-  try {
-    const dom = chart.getDom(PANE_IND);
-    if (dom) bg = getComputedStyle(dom).backgroundColor || '';
-  } catch { /* 忽略 */ }
   // 窗格背景默认透明，真实底色来自页面 --bg（暗黑 #0d1117 / 白亮 #f4f6fa）
-  if (!bg || bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent') {
-    const rootBg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
-    bg = rootBg || (props.theme === 'light' ? '#f4f6fa' : '#0d1117');
-  }
-
+  let rootBg = '';
+  try {
+    rootBg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  } catch { /* 忽略 */ }
+  const fallbackBg = rootBg || (props.theme === 'light' ? '#f4f6fa' : '#0d1117');
   const eps = 1e-6;
   ctx.font = '11px sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  for (const t of macdTicks) {
-    const absY = (ax.top || 0) + t.coord;
-    if (!Number.isFinite(absY) || absY < 0 || absY > h) continue;
-    // 擦掉该刻度原生文字条
-    ctx.fillStyle = bg;
-    ctx.fillRect(x0, absY - 8, aw, 16);
-    // 按正负着色：>0 红、<0 绿、≈0 中性
-    ctx.fillStyle = t.value > eps ? THS.tickUp : t.value < -eps ? THS.tickDown
-      : (props.theme === 'light' ? THS.tickZeroLight : THS.tickZeroDark);
-    ctx.fillText(String(t.text), ax.left + 2, absY);
+
+  for (const { id, ticks } of items) {
+    let ax;
+    try { ax = chart.getSize(id, 'yAxis'); } catch { ax = null; }
+    if (!ax || !Number.isFinite(ax.left)) continue;
+    const pad = 6;
+    const x0 = ax.left - pad;
+    const aw = ax.width + pad * 2;
+
+    let bg = '';
+    try {
+      const dom = chart.getDom(id);
+      if (dom) bg = getComputedStyle(dom).backgroundColor || '';
+    } catch { /* 忽略 */ }
+    if (!bg || bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent') bg = fallbackBg;
+
+    for (const t of ticks) {
+      const absY = (ax.top || 0) + t.coord;
+      if (!Number.isFinite(absY) || absY < 0 || absY > h) continue;
+      // 擦掉该刻度原生文字条（先按窗格底色擦，避免透出两套刻度重叠）
+      ctx.fillStyle = bg;
+      ctx.fillRect(x0, absY - 8, aw, 16);
+      // 按正负着色：>0 红、<0 绿、≈0 中性
+      ctx.fillStyle = t.value > eps ? THS.tickUp : t.value < -eps ? THS.tickDown
+        : (props.theme === 'light' ? THS.tickZeroLight : THS.tickZeroDark);
+      ctx.fillText(String(t.text), ax.left + 2, absY);
+    }
   }
 }
 
 /** marker draw 回调后触发（rAF 合并高频重绘）；setup 内注入模块级钩子 */
 scheduleAxisDraw = () => {
-  if (props.subInd !== 'MACD') return;
+  if (props.subInd !== 'MACD' && props.subInd2 !== 'MACD') return;
   if (axisEl.value && axisEl.value.__raf) return;
   if (axisEl.value) axisEl.value.__raf = true;
   requestAnimationFrame(() => {
@@ -1410,6 +1524,8 @@ function emitByIndex(i) {
  */
 function onDomDblclick(e) {
   if (!chart || empty.value || !el.value) return;
+  // 只在主图双击看分时；副图双击现在有自己的含义（轻点换指标），不要误开分时弹窗
+  if (paneAtClientY(e.clientY) !== PANE_MAIN) return;
   const rect = el.value.getBoundingClientRect();
   let point = null;
   try {
@@ -1465,6 +1581,8 @@ onMounted(() => {
   el.value.addEventListener('contextmenu', onContextMenu);
   // 鼠标移出图表：隐藏联动面板，不残留遮挡
   el.value.addEventListener('mouseleave', onChartLeave);
+  // 单击副图：按指标顺序切到下一个（拖动分隔线/框选不会触发）
+  el.value.addEventListener('click', onChartClick);
   window.addEventListener('keydown', onZoomKeydown);
 
   ro = new ResizeObserver(() => {
@@ -1496,6 +1614,7 @@ onBeforeUnmount(() => {
     el.value.removeEventListener('dblclick', onDomDblclick);
     el.value.removeEventListener('contextmenu', onContextMenu);
     el.value.removeEventListener('mouseleave', onChartLeave);
+    el.value.removeEventListener('click', onChartClick);
   }
   window.removeEventListener('keydown', onZoomKeydown);
   if (chart) {
@@ -1526,7 +1645,23 @@ watch(
 );
 watch(
   () => props.subInd,
-  () => nextTick(switchIndicator),
+  (nv, ov) => nextTick(() => {
+    if (nv === ov) return;
+    switchSubPane(PANE_IND, nv);
+    applyMacdStyle();
+    resizePanes();
+    scheduleAxisDraw();
+  }),
+);
+watch(
+  () => props.subInd2,
+  (nv, ov) => nextTick(() => {
+    if (nv === ov) return;
+    switchSubPane(PANE_IND2, nv);
+    applyMacdStyle();
+    resizePanes();
+    scheduleAxisDraw();
+  }),
 );
 watch(
   () => props.availDates,
@@ -1676,15 +1811,42 @@ defineExpose({
     };
     return { vol: read(PANE_VOL), ind: read(PANE_IND) };
   },
+  /** 只读：副图状态（成交量 + 副图1 + 副图2），供回归断言「可展示 3 个副图」与各自指标 */
+  getSubPanes: () => {
+    const info = (paneId, indName) => {
+      const size = chart ? chart.getSize(paneId, 'root') : null;
+      const opts = chart ? chart.getPaneOptions(paneId) : null;
+      return {
+        paneId,
+        exists: !!size,
+        indicator: indName || '',
+        top: size && Number.isFinite(size.top) ? size.top : null,
+        height: size ? size.height : null,
+        paneHeight: opts && Number.isFinite(opts.height) ? opts.height : null,
+      };
+    };
+    const volInds = chart ? chart.getIndicators({ paneId: PANE_VOL }).map((x) => x.name) : [];
+    const inds1 = chart ? chart.getIndicators({ paneId: PANE_IND }).map((x) => x.name) : [];
+    const inds2 = chart && paneExists(PANE_IND2)
+      ? chart.getIndicators({ paneId: PANE_IND2 }).map((x) => x.name) : [];
+    return {
+      count: [volInds.length, inds1.length, inds2.length].filter((n) => n > 0).length,
+      vol: { ...info(PANE_VOL, volInds.find((n) => n === 'VOL') ? 'VOL' : volInds[0]), indicators: volInds },
+      ind: { ...info(PANE_IND, inds1[0]), indicators: inds1 },
+      ind2: { ...info(PANE_IND2, inds2[0]), indicators: inds2 },
+    };
+  },
   /** 只读：当前副图高度状态（供回归断言默认高度 / 拖动持久化） */
   getPaneHeights: () => {
     const v = chart && chart.getPaneOptions(PANE_VOL);
     const i = chart && chart.getPaneOptions(PANE_IND);
+    const i2 = chart && paneExists(PANE_IND2) && chart.getPaneOptions(PANE_IND2);
     return {
       persisted: { ...persistedPaneH },
       actual: {
         vol: v && Number.isFinite(v.height) ? v.height : null,
         ind: i && Number.isFinite(i.height) ? i.height : null,
+        ind2: i2 && Number.isFinite(i2.height) ? i2.height : null,
       },
     };
   },

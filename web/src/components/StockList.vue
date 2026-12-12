@@ -248,6 +248,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Search } from '@element-plus/icons-vue';
 import { pinyin } from 'pinyin-pro';
+import { isModalOpen, isTypingTarget } from '../utils/dom.js';
 import { ORDER_KEY, readOrderState, sortByOrder } from '../utils/watchlistOrder.js';
 import { GROUP_NAME_MAX } from '../utils/watchlistGroups.js';
 import {
@@ -801,7 +802,8 @@ function onKeydown(e) {
   if (batchMode.value) return; // 批量选择时方向键不切换个股，避免误触
   const t = e.target;
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-  if (document.querySelector('.el-dialog')) return; // 分时弹窗打开时不切换
+  if (isTypingTarget(e)) return; // 下拉框 / 输入框里的 ↑/↓ 有原生含义
+  if (isModalOpen()) return; // 弹窗打开时不切换（关闭后的残留节点不再误判）
   if (!props.activeId || !list.value.length) return;
   const visible = list.value;
   const idx = visible.findIndex((x) => x.id === props.activeId);
