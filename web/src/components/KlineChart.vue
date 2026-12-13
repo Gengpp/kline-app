@@ -1192,6 +1192,10 @@ function applyMacdStyle() {
         title: 'MACD: ',
         type: 'bar',
         baseValue: 0,
+        // 柱子压成 1px 竖线：klinecharts 绘 bar 时 barWidth = attrs?.width ?? halfGapBar*2，
+        // 返回 width:1 即得极细竖线；只改视觉宽度，不改计算口径/数据含义。
+        // 颜色仍按 macd 正负取红/绿，零轴上下规则不变。
+        attrs: () => ({ width: 1 }),
         styles: ({ data }) => {
           const v = data && data.current && Number(data.current.macd);
           const color = Number.isFinite(v) && v > 0 ? THS.barUp : THS.barDown;

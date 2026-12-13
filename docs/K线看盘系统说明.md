@@ -323,7 +323,7 @@ localStorage 无存储时默认勾选 MA；存过之后严格尊重用户选择�
 | 元素 | 还原效果 | 实现方式 |
 |---|---|---|
 | 顶栏 | `MACD(12,26,9)` 灰 + `MACD`红 / `DIFF`橙黄 / `DEA`蓝，数值随十字光标更新 | `overrideIndicator` 注入 `createTooltipDataSource` 返回多色 `legends`；`styles.tooltip.title.showName/showParams=true` |
-| 柱 | 正值实心红 `#db3d40`、负值实心绿 `#2eaa6a`，**每根都是实心、连续无断口** | override `styles.bars` + 重写 `figures.macd.styles` 恒返回 `style:'fill'` |
+| 柱 | 正值红 `#db3d40`、负值绿 `#2eaa6a`，**每根约 1px 的细竖线、连续无断口**（2026-12-14 由宽柱改细竖线，仅视觉宽度） | override `styles.bars` + 重写 `figures.macd.styles` 恒返回 `style:'fill'`；`figures.macd.attrs` 返回 `{width:1}` 把 bar 压成细线（klinecharts 绘 bar 时 `barWidth = attrs?.width ?? halfGapBar*2`） |
 | 双线 | DIFF 橙黄 `#f58f24`、DEA 蓝 `#1a98fc` | override `styles.lines` |
 | 金叉/死叉 | 金叉红圆角框白字+▼（画在交叉点上方）、死叉绿框+▲（下方） | 自绘指标 `MACD_CROSS_MARK`（副图1）/ `MACD_CROSS_MARK2`（副图2）：从同 pane MACD 的 `result` 判 dif 上穿/下穿 dea，`series:'normal'` 共享副图 y 轴定位；两个窗格可同时是 MACD，标记 id 必须唯一，否则互相顶掉 |
 | y 轴刻度 | 正值红、负值绿、零附近中性色 | `.axis-canvas` 覆盖层：marker 的 `draw` 回调缓存 `yAxis.getTicks()`，覆盖层用窗格背景色擦掉原生单色字再按正负重画 |
@@ -331,6 +331,8 @@ localStorage 无存储时默认勾选 MA；存过之后严格尊重用户选择�
 配色集中在 `theme.js` 的 `THS_MACD_COLORS`（照截图取色，暗黑/白亮通用）。这套样式只在任一指标副图为 `MACD` 时生效（两个副图可同时是 MACD），切到 KDJ/RSI 等其它指标会自动清除该窗格的标记；y 轴彩色刻度覆盖层一张 canvas 同时服务两个窗格（按 `macdTicksByPane` 分别取刻度）；`init` / 切指标 / 主题切换三处都会重新 apply，避免 `setStyles` 深合并冲掉 override。截图见 `images/看盘-MACD同花顺样式.png`。
 
 **红绿柱不连续的原因与修复（2026-12-11）**：klinecharts 内置 MACD 的 `figures.macd.styles` 会按 `prevMacd < currentMacd` 把上升柱画成 `stroke`（描边），下降柱才画 `fill`（实心）；项目把 `borderSize` 设为 0 后，上升柱几乎只剩一圈不可见描边，于是红柱/绿柱出现视觉断口。修复方式是在 `overrideIndicator` 中重写 `figures`：`dif/dea` 保持 line，`macd` 的自定义 `styles({data})` 永远返回 `{style:'fill', color: 正红/负绿, borderColor: 同色}`，从而所有柱子统一实心；MACD 数值计算与参数完全不变。
+
+**柱子改为 1px 细竖线（2026-12-14）**：在上述基础上给 `macd` figure 增加 `attrs: () => ({ width: 1 })`。klinecharts 绘制 bar 时优先取 `attrs.width` 作为柱宽（`barWidth = attrs?.width ?? halfGapBar*2`，再 `Math.max(1, barWidth)`），返回 1 即把每根柱压成极细竖线，观感接近行情软件的「柱状线」。这只是柱子的视觉宽度，**红绿配色、零轴上下规则、DIF/DEA 双线、金叉死叉标记、y 轴刻度与十字光标交互全部保留，12/26/9 计算口径与数据含义都不变**。截图见 `images/看盘-MACD细竖线.png`。
 
 两个实现细节：
 
@@ -424,7 +426,7 @@ localStorage 无存储时默认勾选 MA；存过之后严格尊重用户选择�
 
 插槽会把当前 `quote` 对象传进来，可直接用于新卡片。
 
-界面截图见本目录 `images/`：`看盘-日K-含侧边栏.png`（整体）、`看盘-侧边栏完整.png`（右栏细节）、`看盘-分时弹窗.png`、`看盘-左栏折叠.png`（自选股收起成竖栏）、`看盘-右栏加宽.png`（右栏拖到 420px）、`看盘-筹码峰.png`（主图右侧筹码分布）、`看盘-筹码峰不遮挡K线.png`（开启后 K 线绘图区右移留白、不被筹码柱覆盖）、`看盘-MACD同花顺样式.png`（多色顶栏+红绿实心柱+橙蓝双线+金叉死叉标记+y轴红绿刻度）、`看盘-暗黑模式.png` / `看盘-白亮模式.png`（两套主题）。
+界面截图见本目录 `images/`：`看盘-日K-含侧边栏.png`（整体）、`看盘-侧边栏完整.png`（右栏细节）、`看盘-分时弹窗.png`、`看盘-左栏折叠.png`（自选股收起成竖栏）、`看盘-右栏加宽.png`（右栏拖到 420px）、`看盘-筹码峰.png`（主图右侧筹码分布）、`看盘-筹码峰不遮挡K线.png`（开启后 K 线绘图区右移留白、不被筹码柱覆盖）、`看盘-MACD同花顺样式.png`（多色顶栏+红绿实心柱+橙蓝双线+金叉死叉标记+y轴红绿刻度）、`看盘-MACD细竖线.png`（MACD 柱改为 1px 细竖线，红绿/双线/标记保留）、`看盘-暗黑模式.png` / `看盘-白亮模式.png`（两套主题）。
 
 ## 四、后端接口
 
