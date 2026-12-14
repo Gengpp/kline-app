@@ -141,6 +141,8 @@ const props = defineProps({
   showFenshiMark: { type: Boolean, default: true },
   /** 筹码峰开关：在主图右侧叠加持仓成本分布 */
   showChip: { type: Boolean, default: false },
+  /** 主图金叉/死叉标记：MACD 金叉/死叉当天在 K 线柱上画标记（独立于副图当前指标） */
+  showCrossOnKline: { type: Boolean, default: true },
   /** 主题：dark / light，决定 canvas 侧全部颜色（CSS 变量对 canvas 无效） */
   theme: { type: String, default: 'dark' },
   /** K 线柱宽（barSpace）：0=自适应（可见约 120 根），2~40 由工具栏/键盘缩放指定 */
@@ -168,7 +170,14 @@ const MARK_ID = 'fenshi_mark';
 const LIMIT_ID = 'limit_up_mark';
 const CROSS_ID = 'macd_cross_mark';
 const CROSS_ID2 = 'macd_cross_mark2';
+const CROSS_KLINE_ID = 'cross_on_kline';
 const VISIBLE_BARS = 120;
+
+/** 主图金叉/死叉标记：最近一帧实际画出的标记数（供回归断言） */
+let crossKlineDrawn = 0;
+/** 最近一帧画出的金叉/死叉数量 */
+let crossKlineGold = 0;
+let crossKlineDeath = 0;
 
 /** 各指标副图最近一次绘制时的 y 轴刻度（paneId → ticks）：供 axis-canvas 覆盖层按正负着色 */
 const macdTicksByPane = new Map();
@@ -391,6 +400,125 @@ function crossMarkerConfig(name, paneId) {
 }
 registerIndicator(crossMarkerConfig('MACD_CROSS_MARK', PANE_IND));
 registerIndicator(crossMarkerConfig('MACD_CROSS_MARK2', PANE_IND2));
+
+/**
+ * 精确复刻 klinecharts 内置 MACD(12,26,9) 的 dif/dea 计算（见 index.esm.js MACD.calc）。
+ * 主图标记自己算是为「独立于副图当前指标」——用户把副图切成 KDJ 也能标注。
+ * 返回值只含 dif/dea（金叉死叉判定够用），与内置算法逐项一致，保证标记时点与副图完全相同。
+ */
+function calcMacdDifDea(dataList, shortP = 12, longP = 26, signalP = 9) {
+  const out = [];
+  let closeSum = 0;
+  let emaShort = 0;
+  let emaLong = 0;
+  let dif = 0;
+  let difSum = 0;
+  let dea = 0;
+  const maxPeriod = Math.max(shortP, longP);
+  for (let i = 0; i < dataList.length; i++) {
+    const close = Number(dataList[i] && dataList[i].close);
+    const row = {};
+    if (!Number.isFinite(close)) { out.push(row); continue; }
+    closeSum += close;
+    if (i >= shortP - 1) {
+      emaShort = i > shortP - 1
+        ? (2 * close + (shortP - 1) * emaShort) / (shortP + 1)
+        : closeSum / shortP;
+    }
+    if (i >= longP - 1) {
+      emaLong = i > longP - 1
+        ? (2 * close + (longP - 1) * emaLong) / (longP + 1)
+        : closeSum / longP;
+    }
+    if (i >= maxPeriod - 1) {
+      dif = emaShort - emaLong;
+      row.dif = dif;
+      difSum += dif;
+      if (i >= maxPeriod + signalP - 2) {
+        dea = i > maxPeriod + signalP - 2
+          ? (dif * 2 + dea * (signalP - 1)) / (signalP + 1)
+          : difSum / signalP;
+        row.dea = dea;
+      }
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+/**
+ * 自定义指标：MACD 金叉/死叉当天在【主图】对应 K 线柱上画标记（series:'price' 共用价格轴）。
+ * - 金叉（dif 上穿 dea）：柱子下方红色三角 + 朝上指向柱；死叉：柱子上方绿色三角 + 朝下
+ * - 只标记可见范围内的交叉，随缩放/平移自动同步；开关由 props.showCrossOnKline 控制
+ * - calc 返回空、完全自绘，返回 true 表示不交给库默认绘制
+ */
+registerIndicator({
+  name: 'CROSS_ON_KLINE',
+  shortName: '',
+  series: 'price',
+  calc: () => [],
+  shouldUpdate: () => true,
+  draw: ({ ctx, chart, xAxis, yAxis }) => {
+    crossKlineDrawn = 0;
+    crossKlineGold = 0;
+    crossKlineDeath = 0;
+    if (!props.showCrossOnKline) return true;
+    const list = chart.getDataList();
+    if (!list || list.length < 2) return true;
+    const vr = chart.getVisibleRange();
+    const from = Math.max(1, vr.from);
+    const to = Math.min(list.length - 1, vr.to);
+
+    const macdArr = calcMacdDifDea(list);
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 9px sans-serif';
+    for (let i = from; i <= to; i++) {
+      const cur = macdArr[i];
+      const prev = macdArr[i - 1];
+      if (!cur || !prev || !Number.isFinite(cur.dif) || !Number.isFinite(cur.dea)
+        || !Number.isFinite(prev.dif) || !Number.isFinite(prev.dea)) continue;
+      const gold = prev.dif <= prev.dea && cur.dif > cur.dea;
+      const death = prev.dif >= prev.dea && cur.dif < cur.dea;
+      if (!gold && !death) continue;
+      const d = list[i];
+      if (!d) continue;
+      const x = xAxis.convertTimestampToPixel(d.timestamp);
+      // 三角/文字颜色随主题：金叉=主题红、死叉=主题绿、文字=主题对比色，
+      // 避免固定白字在白亮主题下贴白底看不清。
+      const bg = gold ? pal.value.up : pal.value.down;
+      const tri = 4;      // 三角半宽/高度
+      const gap = 4;      // 三角与柱子的间距
+      // 金叉：柱子下方、三角朝上指向柱（买入信号）；死叉：柱子上方、三角朝下
+      const tipY = gold
+        ? yAxis.convertToPixel(d.low) + gap
+        : yAxis.convertToPixel(d.high) - gap;
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      if (gold) {
+        ctx.moveTo(x - tri, tipY + tri);
+        ctx.lineTo(x + tri, tipY + tri);
+        ctx.lineTo(x, tipY);
+      } else {
+        ctx.moveTo(x - tri, tipY - tri);
+        ctx.lineTo(x + tri, tipY - tri);
+        ctx.lineTo(x, tipY);
+      }
+      ctx.closePath();
+      ctx.fill();
+      // 三角外侧再放一个小字标签（金/死），让含义一眼可辨（文字色随主题）
+      const label = gold ? '金' : '死';
+      ctx.fillStyle = pal.value.crossText;
+      const labelY = gold ? tipY + tri + 7 : tipY - tri - 7;
+      ctx.fillText(label, x, labelY);
+      crossKlineDrawn++;
+      if (gold) crossKlineGold++; else crossKlineDeath++;
+    }
+    ctx.restore();
+    return true;
+  },
+});
 
 /**
  * 自定义指标：收盘价线（CLINE）。
@@ -886,6 +1014,7 @@ function buildPanes() {
   props.mainInds.forEach((name) => chart.createIndicator(mainCreate(name), true));
   chart.createIndicator({ name: 'FENSHI_MARK', id: MARK_ID, paneId: PANE_MAIN }, true);
   chart.createIndicator({ name: 'LIMIT_UP_MARK', id: LIMIT_ID, paneId: PANE_MAIN }, true);
+  chart.createIndicator({ name: 'CROSS_ON_KLINE', id: CROSS_KLINE_ID, paneId: PANE_MAIN }, true);
   chart.createIndicator({ name: 'VOL', paneId: PANE_VOL });
   chart.createIndicator(subCreate(PANE_IND, props.subInd), true);
   // 第三个副图：只有用户选了副图2 才创建，避免常驻空白窗格
@@ -1859,6 +1988,14 @@ watch(
   () => props.showFenshiMark,
   () => nextTick(applyMarks),
 );
+/** 主图金叉/死叉标记开关：overrideIndicator 触发一次自绘重绘 */
+watch(
+  () => props.showCrossOnKline,
+  () => nextTick(() => {
+    if (!chart) return;
+    try { chart.overrideIndicator({ id: CROSS_KLINE_ID, extendData: { rev: Date.now() } }); } catch { /* 忽略 */ }
+  }),
+);
 watch(
   () => props.dimKline,
   () => nextTick(applyDim),
@@ -1948,6 +2085,13 @@ defineExpose({
     show: props.showFenshiMark,
     dates: markSet.size,
     drawn: fenshiDrawn,
+  }),
+  /** 主图金叉/死叉标记：show=开关，drawn/gold/death=最近一帧实际画出的标记数 */
+  getCrossOnKline: () => ({
+    show: props.showCrossOnKline,
+    drawn: crossKlineDrawn,
+    gold: crossKlineGold,
+    death: crossKlineDeath,
   }),
   /** 只读：当前窗口最高/最低 label 的实际颜色，供回归断言「最红最绿」 */
   getPriceMark: () => {

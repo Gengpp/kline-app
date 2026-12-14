@@ -106,6 +106,7 @@
         :avail-dates="availDates"
         :dim-kline="dimKline"
         :show-fenshi-mark="showFenshiMark"
+        :show-cross-on-kline="showCrossOnKline"
         :ma-params="maParams"
         :ma-colors="maColors"
         :float-shares="floatShares"
@@ -146,6 +147,7 @@
           <em>（点{{ keyContext === 'chart' ? '左侧列表' : 'K线图' }}切换）</em>
         </span>
         <span v-if="showFenshiMark" class="lg"><i class="legend-dot" />浅蓝虚框 = 有本地分时，双击看当日分时</span>
+        <span v-if="showCrossOnKline" class="lg"><i class="legend-cross" />红▲/绿▼ = MACD 金叉/死叉当天</span>
         <span class="lg"><i class="legend-bar" />亮黄 = 涨停（仅日K）</span>
       </footer>
     </main>
@@ -215,6 +217,11 @@
             <el-switch v-model="showChip" class="sw-chip" />
           </div>
           <div class="cfg-tip cfg-tip-block">主图右侧叠加持仓成本分布</div>
+          <div class="cfg-row">
+            <span class="cfg-l">金叉死叉标记</span>
+            <el-switch v-model="showCrossOnKline" class="sw-cross-kline" />
+          </div>
+          <div class="cfg-tip cfg-tip-block">MACD 金叉/死叉当天在K线柱上画标记</div>
         </section>
 
         <section class="cfg-sec">
@@ -418,6 +425,8 @@ const dimKline = ref(!!saved.dim);
 const showChip = ref(!!saved.chip);
 /** 分时虚框：日 K 上本地有分时的交易日显示淡蓝虚框，可关闭 */
 const showFenshiMark = ref(saved.fenshi !== false);
+/** 主图金叉/死叉标记：MACD 金叉/死叉当天在 K 线柱上画红/绿标记，可关闭 */
+const showCrossOnKline = ref(saved.crossKline !== false);
 
 /**
  * K 线柱宽（klinecharts barSpace）：0=自适应（按可见约 120 根计算一次），2~40 为用户指定。
@@ -479,6 +488,7 @@ function resetConfig() {
   dimKline.value = false;
   showChip.value = false;
   showFenshiMark.value = true;
+  showCrossOnKline.value = true;
   fq.value = '1';
   setBarSpace(0);
   ElMessage.success('已恢复默认配置');
@@ -541,7 +551,7 @@ function applyMaParams() {
   maInput.value = arr.join(',');
 }
 
-watch([mainInds, subInd, subInd2, dimKline, showChip, showFenshiMark, maParams, maColors, fq], () => {
+watch([mainInds, subInd, subInd2, dimKline, showChip, showFenshiMark, showCrossOnKline, maParams, maColors, fq], () => {
   localStorage.setItem(
     IND_KEY,
     JSON.stringify({
@@ -551,6 +561,7 @@ watch([mainInds, subInd, subInd2, dimKline, showChip, showFenshiMark, maParams, 
       dim: dimKline.value,
       chip: showChip.value,
       fenshi: showFenshiMark.value,
+      crossKline: showCrossOnKline.value,
       ma: maParams.value,
       maColors: maColors.value,
       fq: fq.value,
@@ -1144,6 +1155,28 @@ onBeforeUnmount(() => {
   border: 1px solid #f5c400;
   margin-right: 4px;
   vertical-align: middle;
+}
+
+/* 主图金叉死叉图例：红三角（金叉）+ 绿三角（死叉） */
+.legend-cross {
+  display: inline-block;
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-bottom: 8px solid #db3d40;
+  margin-right: 6px;
+  vertical-align: middle;
+  position: relative;
+}
+.legend-cross::after {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: 9px;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-top: 8px solid #2eaa6a;
 }
 
 .lg {
