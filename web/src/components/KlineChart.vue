@@ -193,6 +193,12 @@ const limitFlags = new Set();
 const LIMIT_COLOR = '#ffe100';
 const LIMIT_BORDER = '#f5c400';
 
+/** 放量高亮：日 K 成交量 ≥ 前一交易日 2.5 倍时，整根蜡烛改为亮紫色 */
+const VOLUME_SURGE_RATIO = 2.5;
+const VOLUME_SURGE_COLOR = '#d946ef';
+const VOLUME_SURGE_BORDER = '#f0abfc';
+const VOLUME_SURGE_WICK = '#e879f9';
+
 const empty = computed(() => !props.data || !props.data.bars || !props.data.bars.length);
 
 /** 时间戳 → 本地日期字符串 */
@@ -627,17 +633,8 @@ function applyDim() {
     : [p.up, p.down, p.muted];
   chart.setStyles({
     candle: {
-      bar: {
-        upColor: up,
-        downColor: down,
-        noChangeColor: muted,
-        upBorderColor: up,
-        downBorderColor: down,
-        noChangeBorderColor: muted,
-        upWickColor: up,
-        downWickColor: down,
-        noChangeWickColor: muted,
-      },
+      // 回调里自行判断放量高亮；非放量柱沿用弱化/正常三色
+      bar: makeCandleBarColor(props.theme, props.dimKline),
       // 最高/最低标签始终用高饱和红/绿（弱化模式也不淡化），保证「当前窗口高低点」一眼可见
       priceMark: {
         high: { show: true, color: p.highLabel },
@@ -720,6 +717,49 @@ function figureColor(ind, fi, p) {
 }
 
 /**
+ * 放量 K 线判定：仅日 K 生效（用户说的是「某一天 vs 前一个交易日」，
+ * 周/月/分钟线按各自周期比较意义不同，不混用）；成交量 ≥ 前一根 2.5 倍即命中。
+ */
+function isVolumeSurgeBar(nd) {
+  const period = props.data && props.data.period;
+  if (period && period !== 'day') return false;
+  const curVol = Number(nd && nd.current && nd.current.volume);
+  const prevVol = Number(nd && nd.prev && nd.prev.volume);
+  return Number.isFinite(curVol) && Number.isFinite(prevVol)
+    && prevVol > 0 && curVol >= prevVol * VOLUME_SURGE_RATIO;
+}
+
+/**
+ * 生成 klinecharts 的 candle.bar 颜色回调。
+ * CandleBarColorCallback 会收到 prev/current/next，直接返回 color/borderColor/wickColor
+ * 即可只改蜡烛配色——比自绘指标覆盖更干净，不遮挡均线、高低点 label 与十字光标交互。
+ */
+function makeCandleBarColor(theme, dim) {
+  const p = chartPalette(theme);
+  const up = dim ? p.dimUp : p.up;
+  const down = dim ? p.dimDown : p.down;
+  const muted = dim ? p.dimMuted : p.muted;
+  return (nd) => {
+    if (isVolumeSurgeBar(nd)) {
+      return {
+        color: VOLUME_SURGE_COLOR,
+        borderColor: VOLUME_SURGE_BORDER,
+        wickColor: VOLUME_SURGE_WICK,
+      };
+    }
+    const cur = (nd && nd.current) || {};
+    const close = Number(cur.close);
+    const open = Number(cur.open);
+    // 与原来的 compareRule:'current_open' 保持一致
+    if (Number.isFinite(close) && Number.isFinite(open)) {
+      if (close > open) return { color: up, borderColor: up, wickColor: up };
+      if (close < open) return { color: down, borderColor: down, wickColor: down };
+    }
+    return { color: muted, borderColor: muted, wickColor: muted };
+  };
+}
+
+/**
  * 一行式 K 线 tooltip 图例：把「标的·周期 + 时间开高低收成交量 + 主图指标当前值」拼进一个 legends 数组。
  * klinecharts standard tooltip 会把同一数组的图例横向排列，宽度够时只占一行
  * （原版标题 / OHLCV / 指标分三行绘制，遮挡 K 线；用户要求文案合并到同一行以降低高度）。
@@ -783,18 +823,8 @@ function buildStyles(theme, chipOn) {
     },
     candle: {
       type: 'candle_solid',
-      bar: {
-        compareRule: 'current_open',
-        upColor: p.up,
-        downColor: p.down,
-        noChangeColor: p.muted,
-        upBorderColor: p.up,
-        downBorderColor: p.down,
-        noChangeBorderColor: p.muted,
-        upWickColor: p.up,
-        downWickColor: p.down,
-        noChangeWickColor: p.muted,
-      },
+      // 回调式配色：放量日 K 整根改亮紫，其余维持涨跌红绿（含弱化模式）
+      bar: makeCandleBarColor(theme, false),
       priceMark: {
         show: true,
         // 当前窗口最高 / 最低：最红、最绿（弱化 K 线模式下也不淡化），32px 加粗（用户反馈 16px 仍太小，放大一倍）
@@ -2105,6 +2135,39 @@ defineExpose({
       highSize: pm.high && pm.high.textSize,
       lowSize: pm.low && pm.low.textSize,
     } : null;
+  },
+  /** 只读：放量高亮配置与当前数据命中情况（供回归断言 2.5 倍阈值与亮紫配色） */
+  getVolumeSurge: () => {
+    const bars = (props.data && props.data.bars) || [];
+    const dates = [];
+    const period = (props.data && props.data.period) || '';
+    if (period && period !== 'day') {
+      return { ratio: VOLUME_SURGE_RATIO, color: VOLUME_SURGE_COLOR, border: VOLUME_SURGE_BORDER,
+        wick: VOLUME_SURGE_WICK, period, count: 0, dates: [], probe: null };
+    }
+    for (let i = 1; i < bars.length; i++) {
+      const cur = Number(bars[i][5]);
+      const prev = Number(bars[i - 1][5]);
+      if (Number.isFinite(cur) && Number.isFinite(prev) && prev > 0 && cur >= prev * VOLUME_SURGE_RATIO) {
+        dates.push(String(bars[i][0]).slice(0, 10));
+      }
+    }
+    const cb = chart && chart.getStyles && chart.getStyles();
+    const barFn = cb && cb.candle && cb.candle.bar;
+    const probe = typeof barFn === 'function' ? {
+      hit: barFn({ prev: { volume: 100, open: 10, close: 10 }, current: { volume: 250, open: 10, close: 11 } }),
+      below: barFn({ prev: { volume: 100, open: 10, close: 10 }, current: { volume: 249, open: 10, close: 11 } }),
+    } : null;
+    return {
+      ratio: VOLUME_SURGE_RATIO,
+      color: VOLUME_SURGE_COLOR,
+      border: VOLUME_SURGE_BORDER,
+      wick: VOLUME_SURGE_WICK,
+      period: (props.data && props.data.period) || '',
+      count: dates.length,
+      dates: dates.slice(-8),
+      probe,
+    };
   },
   /** 只读：筹码峰最近一次计算结果（供回归断言绘制与统计） */
   getChipInfo: () => (chipInfo ? {
