@@ -200,6 +200,40 @@ const VOLUME_SURGE_COLOR = '#d946ef';
 const VOLUME_SURGE_BORDER = '#f0abfc';
 const VOLUME_SURGE_WICK = '#e879f9';
 
+/** 极量高亮：日 K 成交量 ≥ 前一日 3 倍，或 ≥ 前 5 个交易日均量 3 倍；优先级高于亮紫 */
+const VOLUME_SPIKE_RATIO = 3;
+const VOLUME_SPIKE_AVG_DAYS = 5;
+const VOLUME_SPIKE_COLOR = '#ccff00';
+const VOLUME_SPIKE_BORDER = '#eaff66';
+const VOLUME_SPIKE_WICK = '#a3d900';
+
+/** 预计算 3 倍极量命中（candle.bar 回调只有 prev/current/next，拿不到完整 5 日窗口） */
+const volumeSpikeFlags = computed(() => {
+  const flags = new Map();
+  const bars = (props.data && props.data.bars) || [];
+  const period = (props.data && props.data.period) || '';
+  if (period && period !== 'day') return flags;
+  for (let i = 1; i < bars.length; i++) {
+    const cur = Number(bars[i][5]);
+    const prev = Number(bars[i - 1][5]);
+    if (!Number.isFinite(cur)) continue;
+    const prevRatio = Number.isFinite(prev) && prev > 0 ? cur / prev : null;
+    let avg5Ratio = null;
+    if (i >= VOLUME_SPIKE_AVG_DAYS) {
+      const vols = bars.slice(i - VOLUME_SPIKE_AVG_DAYS, i).map((b) => Number(b[5]));
+      if (vols.every((v) => Number.isFinite(v) && v > 0)) {
+        const avg5 = vols.reduce((sum, v) => sum + v, 0) / VOLUME_SPIKE_AVG_DAYS;
+        avg5Ratio = cur / avg5;
+      }
+    }
+    if ((prevRatio !== null && prevRatio >= VOLUME_SPIKE_RATIO)
+      || (avg5Ratio !== null && avg5Ratio >= VOLUME_SPIKE_RATIO)) {
+      flags.set(String(bars[i][0]), { date: String(bars[i][0]).slice(0, 10), prevRatio, avg5Ratio });
+    }
+  }
+  return flags;
+});
+
 const empty = computed(() => !props.data || !props.data.bars || !props.data.bars.length);
 
 /** 时间戳 → 本地日期字符串 */
@@ -286,7 +320,8 @@ registerIndicator({
 
     for (let i = from; i <= to; i++) {
       const d = list[i];
-      if (!d || !limitFlags.has(d.timestamp)) continue;
+      // 3 倍极量柱优先级更高：跳过涨停覆盖，让 candle.bar 的荧光黄绿配色透出来
+      if (!d || !limitFlags.has(d.timestamp) || volumeSpikeFlags.value.has(String(d.timestamp))) continue;
       const x = xAxis.convertTimestampToPixel(d.timestamp);
       const yH = yAxis.convertToPixel(d.high);
       const yL = yAxis.convertToPixel(d.low);
@@ -634,7 +669,7 @@ function applyDim() {
     : [p.up, p.down, p.muted];
   chart.setStyles({
     candle: {
-      // 回调里自行判断放量高亮；非放量柱沿用弱化/正常三色
+      // 回调里自行判断 3 倍极量 / 2.5 倍放量高亮；其余沿用弱化/正常三色
       bar: makeCandleBarColor(props.theme, props.dimKline),
       // 最高/最低标签始终用高饱和红/绿（弱化模式也不淡化），保证「当前窗口高低点」一眼可见
       priceMark: {
@@ -717,17 +752,32 @@ function figureColor(ind, fi, p) {
   return (lines && lines[fi] && lines[fi].color) || p.tooltipText;
 }
 
-/**
- * 放量 K 线判定：仅日 K 生效（用户说的是「某一天 vs 前一个交易日」，
- * 周/月/分钟线按各自周期比较意义不同，不混用）；成交量 ≥ 前一根 2.5 倍即命中。
- */
+/** 成交量信号分类：3 倍极量优先，其次 2.5 倍放量；avg5 为空时只判断前一日 */
+function classifyVolumeBar(curVol, prevVol, avg5Vol) {
+  const cur = Number(curVol);
+  const prev = Number(prevVol);
+  const avg5 = Number(avg5Vol);
+  if (!Number.isFinite(cur)) return null;
+  if (Number.isFinite(prev) && prev > 0 && cur >= prev * VOLUME_SPIKE_RATIO) return 'spike';
+  if (Number.isFinite(avg5) && avg5 > 0 && cur >= avg5 * VOLUME_SPIKE_RATIO) return 'spike';
+  if (Number.isFinite(prev) && prev > 0 && cur >= prev * VOLUME_SURGE_RATIO) return 'surge';
+  return null;
+}
+
+/** 放量 K 线判定：仅日 K 生效，成交量 ≥ 前一根 2.5 倍即命中（3 倍极量会在配色层优先覆盖） */
 function isVolumeSurgeBar(nd) {
   const period = props.data && props.data.period;
   if (period && period !== 'day') return false;
-  const curVol = Number(nd && nd.current && nd.current.volume);
-  const prevVol = Number(nd && nd.prev && nd.prev.volume);
-  return Number.isFinite(curVol) && Number.isFinite(prevVol)
-    && prevVol > 0 && curVol >= prevVol * VOLUME_SURGE_RATIO;
+  return classifyVolumeBar(nd && nd.current && nd.current.volume, nd && nd.prev && nd.prev.volume, NaN) === 'surge';
+}
+
+/** 3 倍极量判定：前一日 3 倍可直接从回调判断，前 5 日均量 3 倍查预计算表 */
+function isVolumeSpikeBar(nd) {
+  const period = props.data && props.data.period;
+  if (period && period !== 'day') return false;
+  const ts = nd && nd.current && nd.current.timestamp;
+  if (volumeSpikeFlags.value.has(String(ts))) return true;
+  return classifyVolumeBar(nd && nd.current && nd.current.volume, nd && nd.prev && nd.prev.volume, NaN) === 'spike';
 }
 
 /**
@@ -741,6 +791,13 @@ function makeCandleBarColor(theme, dim) {
   const down = dim ? p.dimDown : p.down;
   const muted = dim ? p.dimMuted : p.muted;
   return (nd) => {
+    if (isVolumeSpikeBar(nd)) {
+      return {
+        color: VOLUME_SPIKE_COLOR,
+        borderColor: VOLUME_SPIKE_BORDER,
+        wickColor: VOLUME_SPIKE_WICK,
+      };
+    }
     if (isVolumeSurgeBar(nd)) {
       return {
         color: VOLUME_SURGE_COLOR,
@@ -824,7 +881,7 @@ function buildStyles(theme, chipOn) {
     },
     candle: {
       type: 'candle_solid',
-      // 回调式配色：放量日 K 整根改亮紫，其余维持涨跌红绿（含弱化模式）
+      // 回调式配色：3 倍极量改荧光黄绿，其次 2.5 倍放量改亮紫，其余维持涨跌红绿
       bar: makeCandleBarColor(theme, false),
       priceMark: {
         show: true,
@@ -2136,37 +2193,59 @@ defineExpose({
       lowSize: pm.low && pm.low.textSize,
     } : null;
   },
-  /** 只读：放量高亮配置与当前数据命中情况（供回归断言 2.5 倍阈值与亮紫配色） */
+  /** 只读：2.5 倍亮紫与 3 倍荧光黄绿高亮的配置、命中情况和阈值探针 */
   getVolumeSurge: () => {
     const bars = (props.data && props.data.bars) || [];
-    const dates = [];
     const period = (props.data && props.data.period) || '';
+    const spikeKeys = volumeSpikeFlags.value;
+    const dates = [];
     if (period && period !== 'day') {
       return { ratio: VOLUME_SURGE_RATIO, color: VOLUME_SURGE_COLOR, border: VOLUME_SURGE_BORDER,
-        wick: VOLUME_SURGE_WICK, period, count: 0, dates: [], probe: null };
+        wick: VOLUME_SURGE_WICK, period, count: 0, dates: [], probe: null,
+        spikeRatio: VOLUME_SPIKE_RATIO, spikeAvgDays: VOLUME_SPIKE_AVG_DAYS,
+        spikeColor: VOLUME_SPIKE_COLOR, spikeBorder: VOLUME_SPIKE_BORDER, spikeWick: VOLUME_SPIKE_WICK,
+        spikeCount: 0, spikeDates: [], classification: null };
     }
+    const allSpikeEntries = [...spikeKeys.values()];
     for (let i = 1; i < bars.length; i++) {
       const cur = Number(bars[i][5]);
       const prev = Number(bars[i - 1][5]);
-      if (Number.isFinite(cur) && Number.isFinite(prev) && prev > 0 && cur >= prev * VOLUME_SURGE_RATIO) {
+      const key = String(bars[i][0]);
+      if (!spikeKeys.has(key) && Number.isFinite(cur) && Number.isFinite(prev)
+        && prev > 0 && cur >= prev * VOLUME_SURGE_RATIO) {
         dates.push(String(bars[i][0]).slice(0, 10));
       }
     }
     const cb = chart && chart.getStyles && chart.getStyles();
     const barFn = cb && cb.candle && cb.candle.bar;
     const probe = typeof barFn === 'function' ? {
-      hit: barFn({ prev: { volume: 100, open: 10, close: 10 }, current: { volume: 250, open: 10, close: 11 } }),
-      below: barFn({ prev: { volume: 100, open: 10, close: 10 }, current: { volume: 249, open: 10, close: 11 } }),
+      hit: barFn({ prev: { volume: 100, open: 10, close: 10 }, current: { timestamp: -1, volume: 250, open: 10, close: 11 } }),
+      below: barFn({ prev: { volume: 100, open: 10, close: 10 }, current: { timestamp: -2, volume: 249, open: 10, close: 11 } }),
+      spikeHit: barFn({ prev: { volume: 100, open: 10, close: 10 }, current: { timestamp: -3, volume: 300, open: 10, close: 11 } }),
+      spikeBelow: barFn({ prev: { volume: 100, open: 10, close: 10 }, current: { timestamp: -4, volume: 299, open: 10, close: 11 } }),
     } : null;
     return {
       ratio: VOLUME_SURGE_RATIO,
       color: VOLUME_SURGE_COLOR,
       border: VOLUME_SURGE_BORDER,
       wick: VOLUME_SURGE_WICK,
-      period: (props.data && props.data.period) || '',
+      period,
       count: dates.length,
       dates: dates.slice(-8),
       probe,
+      spikeRatio: VOLUME_SPIKE_RATIO,
+      spikeAvgDays: VOLUME_SPIKE_AVG_DAYS,
+      spikeColor: VOLUME_SPIKE_COLOR,
+      spikeBorder: VOLUME_SPIKE_BORDER,
+      spikeWick: VOLUME_SPIKE_WICK,
+      spikeCount: allSpikeEntries.length,
+      spikeDates: allSpikeEntries.map((x) => x.date).slice(-8),
+      classification: {
+        prev3Hit: classifyVolumeBar(300, 100, 100),
+        prev3Below: classifyVolumeBar(299, 100, 100),
+        avg5Hit: classifyVolumeBar(150, 200, 50),
+        avg5Below: classifyVolumeBar(149, 200, 50),
+      },
     };
   },
   /** 只读：筹码峰最近一次计算结果（供回归断言绘制与统计） */

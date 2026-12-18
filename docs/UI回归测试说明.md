@@ -73,6 +73,7 @@ bash tools/ui_test_kline.sh
 | 47 | 窗口缩放自适应 | 选短数据标的（丰茂转债 62 根日K）并把柱宽设 4px，1600 宽下 `getViewportFit().offsetRight=80`（旧实现 ~724 会把 K 线推左）；缩到 1100x760 → 画布宽=容器宽、右距仍 80、最后一根 x 落在容器右半区；再开副图2 并缩到 1100x620 → `mainH >= 60`（修复前三副图 + 矮窗口主图直接 0）；最后还原视口/柱宽并选回立讯精密；截图 `47-resize-width.png` / `47-resize-height.png` |
 | 48 | 主图金叉死叉柱标记 + 开关 | 立讯精密日K（清掉 `crossKline` 存储后重载，默认开）→ `getCrossOnKline()` 开：`show=true`、`drawn>0`、`gold>0`、`death>0`；配置弹窗关「金叉死叉标记」→ `drawn=0` 且 `kl-app-indicator-choice.crossKline=false`；再开 → `drawn>0`；截图 `48-cross-kline-on.png` |
 | 49 | 放量 2.5 倍 K 线亮紫高亮 | 立讯精密日K → `getVolumeSurge()`：`period=day`、`ratio=2.5`、实体色 `#d946ef`/描边 `#f0abfc`/影线 `#e879f9`，命中数 >0；`candle.bar` 回调对 2.5x 样本返回紫色、对 2.49x 返回普通涨跌色；切周K 后命中数=0（仅日K 生效）；截图 `49-volume-surge.png` |
+| 50 | 3 倍极量 K 线荧光黄绿高亮 | 选 159142.SZ 日K → `getVolumeSurge()`：`spikeRatio=3`、`spikeAvgDays=5`、实体 `#ccff00`/描边 `#eaff66`/影线 `#a3d900`，命中数 >0 且含 2026-12-18；回调前日 3.00x 返回黄绿、2.99x 回退亮紫；分类探针前5日均量 3.00x=`spike`、2.98x=`null`；周K 不命中；截图 `50-volume-spike.png` |
 | 11 | 控制台 | 全程 0 报错 |
 
 ## 三、产出

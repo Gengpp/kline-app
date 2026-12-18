@@ -149,6 +149,7 @@
         <span v-if="showFenshiMark" class="lg"><i class="legend-dot" />浅蓝虚框 = 有本地分时，双击看当日分时</span>
         <span v-if="showCrossOnKline" class="lg"><i class="legend-cross" />红▲/绿▼ = MACD 金叉/死叉当天</span>
         <span class="lg"><i class="legend-bar" />亮黄 = 涨停（仅日K）</span>
+        <span class="lg"><i class="legend-spike" />荧光黄绿 = 当日量 ≥ 前日或前5日均量3倍（仅日K）</span>
         <span class="lg"><i class="legend-surge" />亮紫 = 当日量 ≥ 前日2.5倍（仅日K）</span>
       </footer>
     </main>
@@ -1154,6 +1155,18 @@ onBeforeUnmount(() => {
   border-radius: 1px;
   background: #ffe100;
   border: 1px solid #f5c400;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+/* 3 倍极量 K 线图例：荧光黄绿柱（优先于亮紫） */
+.legend-spike {
+  display: inline-block;
+  width: 8px;
+  height: 9px;
+  border-radius: 1px;
+  background: #ccff00;
+  border: 1px solid #eaff66;
   margin-right: 4px;
   vertical-align: middle;
 }
