@@ -112,6 +112,9 @@
         :float-shares="floatShares"
         :key-context="keyContext"
         :show-chip="showChip"
+        :chip-mode="chipMode"
+        :chip-distribution="chipDistribution"
+        :chip-decay-factor="chipDecayFactor"
         :theme="theme"
         :bar-space="barSpace"
         @update:bar-space="onBarSpaceUpdate"
@@ -148,6 +151,10 @@
         </span>
         <span v-if="showFenshiMark" class="lg"><i class="legend-dot" />浅蓝虚框 = 有本地分时，双击看当日分时</span>
         <span v-if="showCrossOnKline" class="lg"><i class="legend-cross" />红▲/绿▼ = MACD 金叉/死叉当天</span>
+        <span v-if="showChip" class="lg">
+          <i :class="chipMode === 'dense' ? 'legend-chip-dense' : 'legend-chip'" />
+          {{ chipMode === 'dense' ? '青线=密集区(主力候选·非真实持仓)' : '红/绿=筹码峰(成本分布估算)' }}
+        </span>
         <span class="lg"><i class="legend-bar" />亮黄 = 涨停（仅日K）</span>
         <span class="lg"><i class="legend-spike" />荧光黄绿 = 当日量 ≥ 前日或前5日均量3倍（仅日K）</span>
         <span class="lg"><i class="legend-surge" />亮紫 = 当日量 ≥ 前日2.5倍（仅日K）</span>
@@ -180,7 +187,7 @@
     <el-dialog
       v-model="configOpen"
       title="看盘配置"
-      width="660px"
+      width="720px"
       append-to-body
       class="config-dialog"
     >
@@ -218,7 +225,33 @@
             <span class="cfg-l">筹码峰</span>
             <el-switch v-model="showChip" class="sw-chip" />
           </div>
-          <div class="cfg-tip cfg-tip-block">主图右侧叠加持仓成本分布</div>
+          <div class="cfg-tip cfg-tip-block">主图右侧叠加成本分布；跟随十字光标</div>
+          <template v-if="showChip">
+            <div class="cfg-row">
+              <span class="cfg-l">筹码模式</span>
+              <el-select v-model="chipMode" class="sel-chip-mode" size="small" style="width: 150px" :teleported="false">
+                <el-option label="普通筹码峰" value="ordinary" />
+                <el-option label="密集峰（主力候选）" value="dense" />
+              </el-select>
+            </div>
+            <div class="cfg-row">
+              <span class="cfg-l">当日量分配</span>
+              <el-select v-model="chipDistribution" class="sel-chip-distribution" size="small" style="width: 150px" :teleported="false">
+                <el-option label="三角分布（典型价峰值）" value="triangle" />
+                <el-option label="均匀分布" value="uniform" />
+              </el-select>
+            </div>
+            <div class="cfg-row chip-decay-row">
+              <span class="cfg-l">衰减系数</span>
+              <input v-model.number="chipDecayFactor" class="chip-decay-range" type="range" min="0" max="3" step="0.1" />
+              <span class="chip-decay-num">{{ chipDecayFactor.toFixed(1) }}</span>
+            </div>
+            <div class="cfg-tip cfg-tip-block chip-model-tip">
+              {{ chipMode === 'dense'
+                ? '青色=高占比、低集中度密集区，阶段量比参与排序；仅主力候选，非真实主力持仓。'
+                : '历史成交+换手衰减估算；系数越大，历史筹码衰减越快。' }}
+            </div>
+          </template>
           <div class="cfg-row">
             <span class="cfg-l">金叉死叉标记</span>
             <el-switch v-model="showCrossOnKline" class="sw-cross-kline" />
@@ -403,6 +436,9 @@ function loadIndChoice() {
         sub2: typeof v.sub2 === 'string' && SUB_IND_LIST.includes(v.sub2) ? v.sub2 : '',
         dim: v.dim === true,
         chip: v.chip === true,
+        chipMode: ['ordinary', 'dense'].includes(v.chipMode) ? v.chipMode : 'ordinary',
+        chipDistribution: ['triangle', 'uniform'].includes(v.chipDistribution) ? v.chipDistribution : 'triangle',
+        chipDecayFactor: Number.isFinite(v.chipDecayFactor) ? Math.min(3, Math.max(0, v.chipDecayFactor)) : 1,
         // 旧配置没有该字段 → 默认开启，保持原有「有分时就有虚框」行为
         fenshi: v.fenshi !== false,
         ma: Array.isArray(v.ma) && v.ma.length ? v.ma.filter((n) => Number.isInteger(n) && n >= 1 && n <= 500) : null,
@@ -425,6 +461,9 @@ const subInd2 = ref(saved.sub2 || '');
 const dimKline = ref(!!saved.dim);
 /** 筹码峰：在主图右侧叠加持仓成本分布（红=获利/绿=套牢，跟随十字光标） */
 const showChip = ref(!!saved.chip);
+const chipMode = ref(saved.chipMode || 'ordinary');
+const chipDistribution = ref(saved.chipDistribution || 'triangle');
+const chipDecayFactor = ref(saved.chipDecayFactor ?? 1);
 /** 分时虚框：日 K 上本地有分时的交易日显示淡蓝虚框，可关闭 */
 const showFenshiMark = ref(saved.fenshi !== false);
 /** 主图金叉/死叉标记：MACD 金叉/死叉当天在 K 线柱上画红/绿标记，可关闭 */
@@ -489,6 +528,9 @@ function resetConfig() {
   subInd2.value = '';
   dimKline.value = false;
   showChip.value = false;
+  chipMode.value = 'ordinary';
+  chipDistribution.value = 'triangle';
+  chipDecayFactor.value = 1;
   showFenshiMark.value = true;
   showCrossOnKline.value = true;
   fq.value = '1';
@@ -553,7 +595,7 @@ function applyMaParams() {
   maInput.value = arr.join(',');
 }
 
-watch([mainInds, subInd, subInd2, dimKline, showChip, showFenshiMark, showCrossOnKline, maParams, maColors, fq], () => {
+watch([mainInds, subInd, subInd2, dimKline, showChip, chipMode, chipDistribution, chipDecayFactor, showFenshiMark, showCrossOnKline, maParams, maColors, fq], () => {
   localStorage.setItem(
     IND_KEY,
     JSON.stringify({
@@ -562,6 +604,9 @@ watch([mainInds, subInd, subInd2, dimKline, showChip, showFenshiMark, showCrossO
       sub2: subInd2.value,
       dim: dimKline.value,
       chip: showChip.value,
+      chipMode: chipMode.value,
+      chipDistribution: chipDistribution.value,
+      chipDecayFactor: chipDecayFactor.value,
       fenshi: showFenshiMark.value,
       crossKline: showCrossOnKline.value,
       ma: maParams.value,
@@ -1159,6 +1204,22 @@ onBeforeUnmount(() => {
   vertical-align: middle;
 }
 
+/* 筹码峰图例：普通红/绿 vs 密集候选青线 */
+.legend-chip,
+.legend-chip-dense {
+  display: inline-block;
+  width: 12px;
+  height: 2px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+.legend-chip {
+  background: linear-gradient(90deg, #ef4444 50%, #22c55e 50%);
+}
+.legend-chip-dense {
+  background: #22d3ee;
+}
+
 /* 3 倍极量 K 线图例：荧光黄绿柱（优先于亮紫） */
 .legend-spike {
   display: inline-block;
@@ -1385,6 +1446,24 @@ onBeforeUnmount(() => {
 .config-dialog .cfg-tip-block {
   margin-top: 6px;
   line-height: 1.5;
+}
+.config-dialog .chip-decay-row {
+  gap: 6px;
+}
+.config-dialog .chip-decay-range {
+  flex: 1;
+  min-width: 50px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.config-dialog .chip-decay-num {
+  width: 22px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.config-dialog .chip-model-tip {
+  color: #0891b2;
 }
 .config-dialog .cfg-checks {
   display: grid;

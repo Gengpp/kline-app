@@ -14,7 +14,7 @@ bash tools/ui_test_kline.sh
 - 直接跑 Node 脚本（跳过服务管理）：`node tools/ui_test_kline.cjs --url http://127.0.0.1:5273`
 - 退出码：`0` 全部通过，`1` 有失败（可接 CI / 自动化）
 
-## 二、覆盖用例（50 项）
+## 二、覆盖用例（55 项）
 
 > **被测标的固定为「立讯精密」（002475.SZ）**：页面加载后自动搜索并点选该股（用例 1b），
 > 后续单击/双击/键盘切换等用例均基于它；刷新（用例 5）后也会重新选回。
@@ -55,6 +55,8 @@ bash tools/ui_test_kline.sh
 | 30 | 搜索框键盘导航 | 输入「电」→ 连按 ↓ 高亮 3 个不同 id 逐行移动（600863→600089→000823→300739）；Enter 选中末次高亮（顶栏代码=该 id）、搜索框清空、高亮消失；输入后 Escape → 清空回 228 行 |
 | 31 | 筹码峰 | localStorage 开启→刷新→选立讯精密：按钮 on、canvas 有绘制采样且红/绿像素均>0；getChipInfo 120 格、peak=1、**`barHeight=1`（1px 极细横线）**、获利比例∈[0,1]、90%区间包住均价；悬停图表左侧 upto 799→更早且现价变化；**不遮挡：`getStyles().yAxis.size=190`（≥180），绘图区右边界推到筹码区左侧**；刷新保持；截图 `31-chip-peak.png` |
 | 31b | 筹码关闭恢复轴宽 | 关闭筹码峰后 `getStyles().yAxis.size` 恢复 `auto`（绘图区回到满宽），验证不遮挡是双向的 |
+| 31c | 密集峰（主力候选·估算） | 配置切「密集峰（主力候选）」：`getChipInfo().mode=dense`、候选区>0、候选区占比均≥8%且集中度均≤25%、青像素>0；底部图例含「主力候选」与「非真实持仓」；截图 `31c-chip-dense.png` |
+| 31d | 筹码参数与持久化 | 切均匀分布、衰减系数 2：`distribution=uniform`、`decayFactor=2`、总筹码量较参数变化前下降；localStorage 同步 `chipDistribution/chipDecayFactor`；70%/90% 集中度公式可反算；截图 `31d-chip-params.png` |
 | 32 | 高低点 label 最红最绿 | `getPriceMark()` 断言暗黑下 high=`#ff0000`、low=`#00ff00`，且两者 `textWeight=bold`、`textSize=32`（2026-12-11 由 16px 翻倍） |
 | 33 | 暗黑/白亮模式切换 | 起始暗黑：`data-theme=dark`、`html.dark`、body `rgb(13,17,23)`、按钮文案「白亮」、low=`#00ff00` → 点按钮：light、无 dark class、body `rgb(244,246,250)`、按钮「暗黑」、`kl-app-theme=light`、high 仍 `#ff0000` / low `#009a48`、图表 canvas 仍在；白亮下打开连续分时断言 ECharts 重绘 → 刷新仍 light → 切回 dark；截图 `33-theme-dark.png` / `33-theme-light.png` / `33-theme-light-continuous.png` |
 | 34 | 连续分时分片 + Y 轴自适应 | 选立讯精密打开连续分时：`getZoomWindow()` 断言 total≤10、totalDays≥100（数据完整时≈196）、offset=0、hasMore=true、头部含「N 个交易日」且有翻页按钮；Y 轴 `[min,max]` 有限且 span < max×60%（贴合可见价格不压扁）；点「◀ 更早」offset→1 且日期前移、点「最新 ▶」offset→0 且日期恢复首屏；截图 `34-intraday-window-yaxis.png`。⚠️ 2026-12-08 收盘采集把分时历史由 196 日截到最近 15 日（当前 totalDays≈16），此断言会 FAIL，属数据回退而非功能缺陷 |

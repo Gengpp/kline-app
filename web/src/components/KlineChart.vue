@@ -142,6 +142,12 @@ const props = defineProps({
   showFenshiMark: { type: Boolean, default: true },
   /** 筹码峰开关：在主图右侧叠加持仓成本分布 */
   showChip: { type: Boolean, default: false },
+  /** ordinary=普通成本分布；dense=密集区（主力候选，模型估算，非真实主力持仓） */
+  chipMode: { type: String, default: 'ordinary' },
+  /** 当日成交在高低价间的分配方式：triangle / uniform */
+  chipDistribution: { type: String, default: 'triangle' },
+  /** 换手衰减倍率：0~5，越大历史筹码衰减越快 */
+  chipDecayFactor: { type: Number, default: 1 },
   /** 主图金叉/死叉标记：MACD 金叉/死叉当天在 K 线柱上画标记（独立于副图当前指标） */
   showCrossOnKline: { type: Boolean, default: true },
   /** 主题：dark / light，决定 canvas 侧全部颜色（CSS 变量对 canvas 无效） */
@@ -1705,6 +1711,8 @@ function drawChip() {
   chipInfo = calcChipDistribution(props.data.bars, {
     uptoIndex: upto,
     floatShares: props.floatShares,
+    distribution: props.chipDistribution,
+    decayFactor: props.chipDecayFactor,
   });
   if (!chipInfo) return;
 
@@ -1721,7 +1729,10 @@ function drawChip() {
   ctx.fillStyle = p.chipBg;
   ctx.fillRect(x0 - 2, mainTop + 2, CHIP_W + 2, mainH - 4);
 
-  const { prices, normalized, currentPrice, pMin, pMax } = chipInfo;
+  const { prices, normalized, denseNormalized, currentPrice, pMin, pMax } = chipInfo;
+  const denseMode = props.chipMode === 'dense';
+  // 密集模式先画一层低透明度普通分布作参照，再用青色 1px 线突出候选密集区。
+  ctx.globalAlpha = denseMode ? 0.18 : 1;
   for (let i = 0; i < prices.length; i++) {
     const v = normalized[i];
     if (v <= 0.001) continue;
@@ -1733,6 +1744,34 @@ function drawChip() {
     ctx.fillStyle = prices[i] <= currentPrice ? p.chipUp : p.chipDown;
     ctx.fillRect(x0 + (CHIP_W - bw), yy - CHIP_BAR_HEIGHT / 2, bw, CHIP_BAR_HEIGHT);
   }
+  if (denseMode) {
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#22d3ee';
+    for (let i = 0; i < prices.length; i++) {
+      const v = denseNormalized[i];
+      if (v <= 0.001) continue;
+      const y = chart.convertToPixel([{ value: prices[i] }], { paneId: PANE_MAIN, absolute: true });
+      const yy = Array.isArray(y) ? y[0] && y[0].y : y && y.y;
+      if (!Number.isFinite(yy)) continue;
+      ctx.fillRect(x0 + (CHIP_W - v * CHIP_W), yy - CHIP_BAR_HEIGHT / 2, v * CHIP_W, CHIP_BAR_HEIGHT);
+    }
+    // 候选区加权成本参考线（不是主力成本真值）
+    ctx.save();
+    ctx.strokeStyle = '#22d3ee';
+    ctx.setLineDash([2, 3]);
+    for (const zone of chipInfo.denseZones) {
+      const yp = chart.convertToPixel([{ value: zone.avgCost }], { paneId: PANE_MAIN, absolute: true });
+      const ypv = Array.isArray(yp) ? yp[0] && yp[0].y : yp && yp.y;
+      if (Number.isFinite(ypv)) {
+        ctx.beginPath();
+        ctx.moveTo(x0 - 2, ypv);
+        ctx.lineTo(x0 + CHIP_W + 2, ypv);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
 
   // 现价虚线（仅当现价在当前可视价格范围内）
   if (currentPrice >= pMin && currentPrice <= pMax) {
@@ -1751,11 +1790,19 @@ function drawChip() {
     }
   }
 
-  // 标签：获利比例 / 90%成本区间（画在底板顶部）
+  // 标签：普通模式显示获利/集中度；密集模式明确标注「估算」，避免被误读为主力真值。
   ctx.fillStyle = p.chipText;
   ctx.font = '10px sans-serif';
   ctx.textBaseline = 'top';
-  ctx.fillText(`获利 ${(chipInfo.profitRatio * 100).toFixed(0)}%`, x0 + 2, mainTop + 4);
+  if (denseMode) {
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillText(`密集区 ${chipInfo.denseZones.length}·估算`, x0 + 2, mainTop + 4);
+    ctx.fillStyle = p.chipText;
+    ctx.fillText('非真实主力持仓', x0 + 2, mainTop + 18);
+  } else {
+    ctx.fillText(`获利 ${(chipInfo.profitRatio * 100).toFixed(0)}%`, x0 + 2, mainTop + 4);
+    ctx.fillText(`90集中 ${(chipInfo.concentration90 * 100).toFixed(1)}%`, x0 + 2, mainTop + 18);
+  }
 }
 
 /** 轻量节流：十字光标高频移动时合并重绘 */
@@ -2095,6 +2142,12 @@ watch(
   () => props.maColors,
   () => nextTick(rebuildMa),
 );
+/** 筹码参数变化只重绘叠加层，不重建 K 线；showChip 变化另需重设右侧轴宽 */
+watch(
+  () => [props.chipMode, props.chipDistribution, props.chipDecayFactor],
+  () => nextTick(scheduleChip),
+);
+
 /** 筹码峰开关：重设整套样式（右侧价格轴宽度随开关变化）后再重绘筹码 */
 watch(
   () => props.showChip,
@@ -2253,13 +2306,25 @@ defineExpose({
     uptoIndex: chipInfo.uptoIndex,
     profitRatio: chipInfo.profitRatio,
     avgCost: chipInfo.avgCost,
+    total: chipInfo.total,
     low90: chipInfo.low90,
     high90: chipInfo.high90,
+    concentration90: chipInfo.concentration90,
+    low70: chipInfo.low70,
+    high70: chipInfo.high70,
+    concentration70: chipInfo.concentration70,
     currentPrice: chipInfo.currentPrice,
     bins: chipInfo.chips.length,
     peak: Math.max(...chipInfo.normalized),
     barHeight: CHIP_BAR_HEIGHT,
     decayUsed: chipInfo.decayUsed,
+    decayFactor: chipInfo.decayFactor,
+    distribution: chipInfo.distribution,
+    mode: props.chipMode === 'dense' ? 'dense' : 'ordinary',
+    denseZones: chipInfo.denseZones.map((z) => ({ ...z })),
+    densePaintedBins: chipInfo.denseNormalized.filter((v) => v > 0).length,
+    stageVolumeRatio: chipInfo.stageVolumeRatio,
+    isEstimate: chipInfo.isEstimate,
   } : null),
   /** 只读：当前选中/悬停柱索引（供回归断言 ←/→ 与右键切换） */
   getFocusBar: () => hoverIdx.value,
