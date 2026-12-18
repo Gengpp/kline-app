@@ -70,6 +70,7 @@ let persistedBarSpace = 0;
 const CHIP_W = 110;
 const RIGHT_PAD_CHIP = 76;
 const CHIP_AXIS_SIZE = CHIP_W + RIGHT_PAD_CHIP + 4; // 190：多留 4px 间隙
+const CHIP_BAR_HEIGHT = 1; // 筹码分布柱改为 1px 极细横线，仅改视觉厚度
 
 /** 副图默认高度（比 klinecharts 默认明显加高，避免成交量/MACD 挤成一条缝） */
 const PANE_H_DEFAULT = { vol: 120, ind: 140, ind2: 120 };
@@ -1664,7 +1665,6 @@ function drawChip() {
   ctx.fillRect(x0 - 2, mainTop + 2, CHIP_W + 2, mainH - 4);
 
   const { prices, normalized, currentPrice, pMin, pMax } = chipInfo;
-  const binH = mainH / prices.length;
   for (let i = 0; i < prices.length; i++) {
     const v = normalized[i];
     if (v <= 0.001) continue;
@@ -1672,9 +1672,9 @@ function drawChip() {
     const yy = Array.isArray(y) ? y[0] && y[0].y : y && y.y;
     if (!Number.isFinite(yy)) continue;
     const bw = v * CHIP_W;
-    // 现价以下 = 获利（红），以上 = 套牢（绿）
+    // 现价以下 = 获利（红），以上 = 套牢（绿）；横向长度仍表示筹码量，厚度固定 1px
     ctx.fillStyle = prices[i] <= currentPrice ? p.chipUp : p.chipDown;
-    ctx.fillRect(x0 + (CHIP_W - bw), yy - binH * 0.5, bw, Math.max(1, binH * 0.9));
+    ctx.fillRect(x0 + (CHIP_W - bw), yy - CHIP_BAR_HEIGHT / 2, bw, CHIP_BAR_HEIGHT);
   }
 
   // 现价虚线（仅当现价在当前可视价格范围内）
@@ -2179,6 +2179,7 @@ defineExpose({
     currentPrice: chipInfo.currentPrice,
     bins: chipInfo.chips.length,
     peak: Math.max(...chipInfo.normalized),
+    barHeight: CHIP_BAR_HEIGHT,
     decayUsed: chipInfo.decayUsed,
   } : null),
   /** 只读：当前选中/悬停柱索引（供回归断言 ←/→ 与右键切换） */
